@@ -213,7 +213,7 @@ export class BackupService {
       await PluginRuntime.runBackupHooks();
       // Снимок должен содержать идентификатор уже при первой загрузке.
       const owner = instanceId();
-      const archive = PanelArchiveService.create(Buffer.from(this.recoveryKey(), 'base64'));
+      const archive = await PanelArchiveService.createScheduled(Buffer.from(this.recoveryKey(), 'base64'));
       const name = `dementia-${owner}-${new Date().toISOString().replace(/[:.]/g, '-')}.dpm`;
       const settings = this.getSettings();
       const upload = async (provider: BackupProvider) => {
@@ -327,7 +327,7 @@ export class BackupService {
       const archive = await storage.download(latest.id);
       stage = 'integrity';
       const key = Buffer.from(this.recoveryKey(), 'base64');
-      const result = PanelArchiveService.verify(archive, key);
+      const result = await PanelArchiveService.verifyScheduled(archive, key);
       operation.phase('restore');
       stage = 'restore';
       const start = Date.now();

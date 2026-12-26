@@ -741,7 +741,7 @@ export class PluginService {
         persistManifest();
       }
 
-      EventService.log('info', 'plugin.installed', `Установлен плагин «${item.name}» (${item.version})`);
+      EventService.log('info', 'plugin.installed', `Установлен плагин «${item.name}» (${item.version})`, undefined, { service:item.id });
       return this.getPlugin(id);
     });
   }
@@ -795,7 +795,7 @@ export class PluginService {
 
       await PluginRuntime.removeBundles(id);
       db.prepare('DELETE FROM installed_plugins WHERE id = ?').run(id);
-      EventService.log('info', 'plugin.uninstalled', `Отключён плагин «${id}»`);
+      EventService.log('info', 'plugin.uninstalled', `Отключён плагин «${id}»`, undefined, { service:id });
     });
   }
 
@@ -878,7 +878,7 @@ export class PluginService {
         'client.mjs': blobToBuffer(history.client_bundle),
       });
 
-      EventService.log('info', 'plugin.rollback', `Плагин «${pluginId}» откачен на версию ${targetVersion}`);
+      EventService.log('info', 'plugin.rollback', `Плагин «${pluginId}» откачен на версию ${targetVersion}`, undefined, { service:pluginId });
       return this.getPlugin(pluginId);
     });
   }
@@ -1143,6 +1143,7 @@ export class PluginService {
       pullFirst ? 'server.plugin.updated' : 'server.plugin.installed',
       pullFirst ? `На ноде «${server.name}» обновлён плагин «${plugin.name}»` : `На ноду «${server.name}» установлен плагин «${plugin.name}»`,
       { kind: 'server', id: serverId },
+      { service: plugin.id, port: publishedPort ?? (spec.ports?.length === 1 ? Number(spec.ports[0].host) || null : null) },
     );
     return this.listServerPlugins(serverId).find((p) => p.plugin_id === plugin.id)!;
   }
@@ -1181,7 +1182,7 @@ export class PluginService {
         db.prepare("UPDATE server_plugin_instances SET status = 'running', last_error = NULL, updated_at = datetime('now') WHERE server_id = ? AND plugin_id = ?").run(serverId, pluginId);
       });
 
-      EventService.log('info', 'server.plugin.restarted', `На ноде «${server.name}» перезапущен плагин «${plugin.name}»`, { kind: 'server', id: serverId });
+      EventService.log('info', 'server.plugin.restarted', `На ноде «${server.name}» перезапущен плагин «${plugin.name}»`, { kind: 'server', id: serverId }, { service: plugin.id });
       return this.listServerPlugins(serverId).find((p) => p.plugin_id === plugin.id)!;
     });
   }
@@ -1262,7 +1263,7 @@ export class PluginService {
         db.prepare('DELETE FROM server_plugin_instances WHERE server_id = ? AND plugin_id = ?').run(serverId, pluginId);
       });
 
-      EventService.log('info', 'server.plugin.removed', `С ноды «${server.name}» удалён плагин «${pluginId}»`, { kind: 'server', id: serverId });
+      EventService.log('info', 'server.plugin.removed', `С ноды «${server.name}» удалён плагин «${pluginId}»`, { kind: 'server', id: serverId }, { service:pluginId });
     });
   }
 }

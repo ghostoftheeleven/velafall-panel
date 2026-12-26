@@ -2,7 +2,7 @@ import { extensionFor } from '../extensions/vpn/providers';
 import React, { useEffect, useState } from 'react';
 import { Copy, Download, Play, Info, RefreshCw, RotateCcw, ScrollText, Trash2 } from 'lucide-react';
 import type { Bridge, CatalogPluginItem, Server, ServerPluginInstanceInfo, Subscriber } from '../types';
-import { getPluginIcon, getPluginMenu, pluginSectionCount, type PluginSectionId } from '../plugins/menu';
+import { getPluginIcon, getPluginMenu, pluginSectionCount, pluginSectionParent, type PluginSectionId } from '../plugins/menu';
 import { api } from '../api';
 import { useFeedback } from './ui/feedback-context';
 import { Workspace } from '../extensions/vpn/Workspace';
@@ -13,6 +13,7 @@ import { ModalShell } from './ui/Modal';
 
 
 export interface PluginWorkspaceViewProps {
+  role?: 'admin' | 'guest' | 'operator';
   plugin: CatalogPluginItem;
   activeSection: PluginSectionId;
   readOnly?: boolean;
@@ -454,6 +455,7 @@ const DockerPluginInstances: React.FC<{
  * скачанный панелью из официального репозитория и проверенный по SHA-256.
  */
 const ExternalPluginMount: React.FC<{
+  role?: PluginWorkspaceViewProps['role'];
   plugin: CatalogPluginItem;
   servers: Server[];
   readOnly: boolean;
@@ -463,7 +465,7 @@ const ExternalPluginMount: React.FC<{
   onChanged: () => void;
   section: PluginSectionId;
   onNavigateSection: (section: PluginSectionId) => void;
-}> = ({ plugin, servers, readOnly, onOpenServer, onInstallServer, onEditParams, onChanged, section, onNavigateSection }) => {
+}> = ({ plugin, role, servers, readOnly, onOpenServer, onInstallServer, onEditParams, onChanged, section, onNavigateSection }) => {
   const hostRef = React.useRef<HTMLDivElement>(null);
   const { toast, confirm, alert } = useFeedback();
   const [error, setError] = useState<string | null>(null);
@@ -510,6 +512,7 @@ const ExternalPluginMount: React.FC<{
         }
         const cleanup = mod.mount(hostRef.current, {
           pluginId: plugin.id,
+          role,
           version: plugin.installed_version || plugin.version,
           apiBase: `/api/p/${encodeURIComponent(plugin.id)}`,
           apiFetch: pluginApiFetch,
@@ -544,7 +547,7 @@ const ExternalPluginMount: React.FC<{
       }
       if (el) el.innerHTML = '';
     };
-  }, [plugin.id, plugin.installed_version, plugin.version, readOnly, section]);
+  }, [plugin.id, plugin.installed_version, plugin.version, readOnly, role, section]);
 
   return (
     <div className="space-y-3">
@@ -566,8 +569,9 @@ const ExternalPluginMount: React.FC<{
 export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) => {
   const { plugin, activeSection, readOnly = false, servers, bridges, subscribers,
     onSelectSection, onOpenCatalog, onOpenServer, onInstallServer, onEditParams, onChanged } = props;
-  const menu = getPluginMenu(plugin, readOnly);
-  const currentSection = menu.some((m) => m.id === activeSection) ? activeSection : (menu[0]?.id ?? 'instances');
+  const menu = getPluginMenu(plugin, readOnly, props.role === 'operator');
+  const parent = props.role === 'admin' ? pluginSectionParent(plugin, activeSection) : activeSection;
+  const currentSection = menu.some((m) => m.id === parent) ? parent : (menu[0]?.id ?? 'instances');
   const hasExtension = !!extensionFor(plugin.id);
   const externalNodesSection = currentSection === 'nodes' && hasExtension;
   const customRuntimeWorkspace = plugin.kind === 'runtime' && !hasExtension;
@@ -577,13 +581,14 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) =
   const runtime = externalWorkspace ? (
     <ExternalPluginMount
       plugin={plugin}
+      role={props.role}
       servers={servers}
       readOnly={readOnly}
       onOpenServer={onOpenServer}
       onInstallServer={onInstallServer}
       onEditParams={onEditParams}
       onChanged={onChanged}
-      section={currentSection}
+      section={parent === currentSection ? activeSection : currentSection}
       onNavigateSection={onSelectSection}
     />
   ) : null;

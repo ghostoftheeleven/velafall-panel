@@ -1,7 +1,22 @@
 import { expect, it } from 'vitest';
 import type { Server } from '../types';
 import { bridgeProvider, configProvider, protocolUpdate, providerFor } from '../extensions/vpn/providers';
-import { getPluginMenu, pluginSectionCount } from './menu';
+import { getPluginMenu, pluginSectionCount, pluginSectionParent } from './menu';
+
+it('Сирена открывает оператору только доступные разделы текущей версии плагина', () => {
+  const sections = ['overview','alerts','events','entities','rules','response','sources','security'];
+  const menu = [...sections,'analytics','nodes','ports']
+    .map(id => ({id, label: id, guestAllowed:false}));
+  const plugin = {id:'sirena', kind:'runtime' as const, category:'utility' as const, menu};
+  expect(getPluginMenu(plugin, true)).toEqual([]);
+  expect(getPluginMenu(plugin).map(m => m.id)).toEqual(sections);
+  expect(pluginSectionParent(plugin,'ports')).toBe('sources');
+  expect(pluginSectionParent(plugin,'nodes')).toBe('sources');
+  expect(pluginSectionParent(plugin,'analytics')).toBe('overview');
+  expect(pluginSectionParent({...plugin, menu:menu.filter(m => m.id!=='entities')},'ports')).toBe('ports');
+  expect(getPluginMenu(plugin, false, true).map(m => m.id)).toEqual(['overview','alerts','events','entities']);
+  expect(getPluginMenu({...plugin, menu:menu.filter(m => m.id!=='entities')}, false, true).map(m => m.id)).toEqual(['alerts']);
+});
 
 const node = { status: 'online', host: 'node.test', awg_port: 443, remote_panel_id: null,
   awg_version: 1, latest_awg_version: 3 } as Server;

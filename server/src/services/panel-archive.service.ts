@@ -1,50 +1,61 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { dataDir } from '../config.js';
 import { db, getSetting } from '../db/index.js';
-import { ARCHIVE_DB_ENTRY, ARCHIVE_FORMAT, ArchiveContent, MigrationManifest, openArchive, sealArchive } from '../utils/migration-archive.js';
+import { ARCHIVE_DB_ENTRY, ARCHIVE_FORMAT, ArchiveContent, MigrationManifest, sealArchive } from '../utils/migration-archive.js';
 import { exportSecretKey } from './secrets.service.js';
 import { accountKeyPath, certPath, keyPath, SslService } from './ssl.service.js';
 import { PANEL_VERSION } from './version.service.js';
+import { sirenaFile } from './sirena-store.js';
+import { makeArchive, verifyArchive, type ArchiveTask } from './panel-archive.worker.js';
+
+function runTask<T>(task: ArchiveTask): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let entry = new URL('./panel-archive.worker.js', import.meta.url);
+    // A source checkout uses tsx. The distributed JS build has no loader dependency.
+    if (import.meta.url.endsWith('.ts')) {
+      const url = new URL('./panel-archive.worker.ts', import.meta.url);
+      const code = 'import { register } from ' + JSON.stringify(import.meta.resolve('tsx/esm/api')) +
+        '; register(); await import(' + JSON.stringify(url.href) + ');';
+      entry = new URL('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+    }
+    const worker = new Worker(entry, {execArgv: [], workerData: {purpose: 'velafall:panel-archive', task}});
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', () => reject(new Error('Прервано создание или проверка копии панели')));
+  });
+}
 
 export class PanelArchiveService {
   static create(recoveryKey: Buffer): Buffer {
     if (recoveryKey.length !== 32) throw new Error('Ключ резервной копии должен содержать 32 байта');
-    return sealArchive(this.collect(), recoveryKey);
+    const base = this.collectBase();
+    return getSetting('plg_sirena_separate_database') === '1'
+      ? makeArchive(base, recoveryKey, sirenaFile, dataDir) : sealArchive(base, recoveryKey);
   }
 
-  /** Расшифровывает архив резервной копии и проверяет целостность SQLite (`PRAGMA integrity_check`) и наличие secret.key */
-  static verify(archive: Buffer, recoveryKey: Buffer): { dbVersion: number; panelVersion: string; createdAt: string } {
+  static async createScheduled(key: Buffer) {
+    if (getSetting('plg_sirena_separate_database') !== '1') return this.create(key);
+    if (key.length !== 32) throw new Error('Ключ резервной копии должен содержать 32 байта');
+    const bytes = await runTask<Uint8Array>({op: 'create', base: this.collectBase(), key, file: sirenaFile, directory: dataDir});
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
+  static verify(archive: Buffer, recoveryKey: Buffer) {
     if (recoveryKey.length !== 32) throw new Error('Ключ резервной копии должен содержать 32 байта');
-    const { manifest, files } = openArchive(archive, recoveryKey);
-    const dbBuf = files[ARCHIVE_DB_ENTRY];
-    if (!dbBuf || dbBuf.length === 0) throw new Error('В архиве отсутствует файл базы данных');
-    const secretBuf = files['secret.key'];
-    if (!secretBuf || !secretBuf.toString('utf8').trim()) throw new Error('В архиве отсутствует мастер-ключ secret.key');
-
-    const tmp = path.join(dataDir, `verify-${crypto.randomBytes(6).toString('hex')}.tmp`);
-    try {
-      fs.writeFileSync(tmp, dbBuf, { mode: 0o600 });
-      const checkDb = new DatabaseSync(tmp, { readOnly: true });
-      try {
-        const integrity = checkDb.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
-        if (integrity?.integrity_check !== 'ok') {
-          throw new Error(`Нарушена целостность SQLite: ${integrity?.integrity_check ?? 'неизвестная ошибка'}`);
-        }
-        const ver = (checkDb.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined)?.user_version ?? 0;
-        if (ver <= 0) throw new Error('Некорректная версия схемы БД в резервной копии');
-        return { dbVersion: ver, panelVersion: manifest.panelVersion, createdAt: manifest.createdAt };
-      } finally {
-        checkDb.close();
-      }
-    } finally {
-      for (const suffix of ['', '-wal', '-shm', '-journal']) fs.rmSync(tmp + suffix, { force: true });
-    }
+    return verifyArchive(archive, recoveryKey, dataDir);
   }
 
-  static collect(): ArchiveContent {
+  static async verifyScheduled(archive: Buffer, key: Buffer) {
+    if (getSetting('plg_sirena_separate_database') !== '1') return this.verify(archive, key);
+    if (key.length !== 32) throw new Error('Ключ резервной копии должен содержать 32 байта');
+    return runTask<ReturnType<typeof verifyArchive>>({op: 'verify', archive, key, directory: dataDir});
+  }
+
+  private static collectBase(): ArchiveContent {
     const count = (sql: string) => (db.prepare(sql).get() as { c: number }).c;
     const admin = db.prepare('SELECT username FROM admins ORDER BY id LIMIT 1').get() as { username: string } | undefined;
     const ssl = SslService.getStatus();

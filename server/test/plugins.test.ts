@@ -113,7 +113,7 @@ describe('Система плагинов и сторонние репозито
     }
     expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.6.1', sdk_version: 5 });
     expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.4.0', sdk_version: 5 });
-    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '1.12.1', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
+    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '2.0.0', min_panel_version: '0.3.61', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
   });
 
   it('операции install/uninstall одного плагина сериализуются per-plugin mutex', async () => {

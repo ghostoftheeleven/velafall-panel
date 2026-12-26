@@ -113,9 +113,8 @@ $script:CredsPending = $false
 $script:PanelUp = $false
 $script:ServiceStopped = $false
 $script:GeneratedPasswordValue = ''
-$script:DbBackupDir = ''
 $script:DbBackupStamp = ''
-$script:DbBackupNames = @()
+$script:DbSnapshotId = ''
 
 function Test-RuntimeBackupComplete {
   if (-not (Test-Path (Join-Path $RuntimeBackupDir 'complete') -PathType Leaf)) { return $false }
@@ -190,156 +189,229 @@ function Save-RuntimeBackup {
   Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-function Get-DbBackupEntries($name, $stamp) { # строгий разбор манифеста; возвращает массив одним объектом или $null
-  $backupDir = if ($script:DbBackupDir) { $script:DbBackupDir } else { Join-Path $DataDir 'backups' }
-  $manifest = Join-Path $backupDir "$name.$stamp.complete"
-  if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $null }
-  try {
-    $lines = [IO.File]::ReadAllLines($manifest)
-    if ($lines.Count -lt 2 -or $lines[0] -ne 'dementia-db-backup-v1') { return $null }
-    $entries = @()
-    $seenMain = $false
-    for ($i = 1; $i -lt $lines.Count; $i++) {
-      $line = $lines[$i]
-      if ([string]::IsNullOrWhiteSpace($line)) { continue }
-      $parts = $line -split '\s+'
-      if ($parts.Count -ne 3) { return $null }
-      $file = $parts[0]
-      $suffix = ''
-      if ($file -eq "$name-wal.$stamp") { $suffix = '-wal' }
-      elseif ($file -eq "$name-shm.$stamp") { $suffix = '-shm' }
-      elseif ($file -ne "$name.$stamp") { return $null }
-      if ($parts[2] -notmatch '^[0-9a-f]{64}$') { return $null }
-      $size = [int64]$parts[1]
-      if ($file -eq "$name.$stamp") {
-        if ($size -le 0) { return $null }
-        $seenMain = $true
-      }
-      $entries += [pscustomobject]@{
-        File = $file
-        Size = $size
-        Hash = $parts[2]
-        BackupPath = Join-Path $backupDir $file
-        Suffix = $suffix
-      }
-    }
-    if (-not $seenMain) { return $null }
-    Write-Output -NoEnumerate $entries
-  } catch {
-    return $null
+function Write-DbMessage($message) { Write-Warn2 $message }
+
+# BEGIN DB SNAPSHOT — одинаковый код в install.ps1 и update-panel.ps1 (оба распространяются отдельными файлами).
+function Test-DbFile($path) {
+  if (-not (Test-Path -LiteralPath $path -ErrorAction Stop)) { return $false }
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+  if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "Вместо обычного файла БД обнаружен каталог или ссылка: $path"
   }
+  return $true
 }
 
-function Test-DbBackup($name, $stamp) { # файлы, размеры и SHA-256 из манифеста
+function Get-DbFileHash($path) {
+  return (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+}
+
+# Канонический v1 читается и уже установленным updater. При проверке строим его заново
+# по самим файлам, пути из манифеста не используются как аргументы команд.
+function Get-DbBackupManifest($dir, $name, $stamp) {
+  $lines = @('dementia-db-backup-v1')
+  foreach ($suffix in @('', '-wal', '-shm')) {
+    $file = "$name$suffix.$stamp"
+    $path = Join-Path $dir $file
+    if (-not (Test-DbFile $path)) {
+      if ($suffix) { continue }
+      throw "Нет основного файла $file"
+    }
+    $size = (Get-Item -LiteralPath $path -Force -ErrorAction Stop).Length
+    if (-not $suffix -and $size -le 0) { throw "Пустой основной файл $file" }
+    $lines += "$file $size $(Get-DbFileHash $path)"
+  }
+  return ($lines -join "`n") + "`n"
+}
+
+# В общем маркере закреплены наличие каждой БД и SHA-256 её манифеста, включая WAL/SHM.
+function Get-DbSetManifest($dir, $stamp, $snapshotId) {
+  $lines = @("velafall-db-set-v1 $snapshotId")
+  foreach ($name in @('velafall.db', 'dementia.db', 'demension.db', 'sirena.db')) {
+    $manifest = Join-Path $dir "$name.$stamp.complete"
+    if (Test-DbFile $manifest) {
+      $hash = Get-DbFileHash $manifest
+    } else {
+      foreach ($suffix in @('', '-wal', '-shm')) {
+        if (Test-DbFile (Join-Path $dir "$name$suffix.$stamp")) { throw "Нет манифеста для $name" }
+      }
+      $hash = 'absent'
+    }
+    $lines += "$name $hash"
+  }
+  return ($lines -join "`n") + "`n"
+}
+
+function Restore-DbBackups($stamp, $snapshotId) {
+  $ErrorActionPreference = 'Stop'
+  if ($stamp -cnotmatch '^[0-9]{8}-[0-9]{6}$' -or $snapshotId -cnotmatch '^[0-9a-f]{32}$') { return $false }
+  $dir = Join-Path $DataDir 'backups'
+  $marker = Join-Path $dir "databases.$stamp.complete"
+  $pending = Join-Path $DataDir '.db-restore-pending'
+  $stage = Join-Path $pending 'new'
+  $live = Join-Path $pending 'live'
+  $quarantine = Join-Path $DataDir "db-quarantine-$stamp-$snapshotId"
+  $phase = 'preparing'
+  $created = $false
+  $keep = $false
+  $files = @()
   try {
-    $entries = Get-DbBackupEntries $name $stamp
-    if ($null -eq $entries) { return $false }
-    foreach ($entry in $entries) {
-      if (-not (Test-Path -LiteralPath $entry.BackupPath -PathType Leaf)) { return $false }
-      $item = Get-Item -LiteralPath $entry.BackupPath -ErrorAction Stop
-      if ($item.Length -ne $entry.Size) { return $false }
-      $actualHash = (Get-FileHash -LiteralPath $entry.BackupPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLower()
-      if ($actualHash -ne $entry.Hash) { return $false }
+    if ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    if (-not (Test-DbFile $marker) -or [IO.File]::ReadAllText($marker) -cne (Get-DbSetManifest $dir $stamp $snapshotId)) { return $false }
+    if (Test-Path -LiteralPath $quarantine) { return $false }
+    # Без -Force: каталог прерванного восстановления может хранить единственные оригиналы.
+    $folder = New-Item -ItemType Directory -Path $pending
+    $created = $true
+    Set-RestrictedAcl -Item $folder
+    [void][IO.Directory]::CreateDirectory($stage)
+    [void][IO.Directory]::CreateDirectory($live)
+    foreach ($name in @('velafall.db', 'dementia.db', 'demension.db', 'sirena.db')) {
+      $manifest = "$name.$stamp.complete"
+      if (-not (Test-DbFile (Join-Path $dir $manifest))) { continue }
+      foreach ($suffix in @('', '-wal', '-shm')) {
+        $file = "$name$suffix"
+        $source = Join-Path $dir "$file.$stamp"
+        if (-not (Test-DbFile $source)) { continue }
+        [IO.File]::Copy($source, (Join-Path $stage "$file.$stamp"))
+        $files += $file
+      }
+      # Размеры и SHA-256 проверяются на подготовленных копиях до перемещения хоть одного оригинала.
+      $body = Get-DbBackupManifest $stage $name $stamp
+      if ($body -cne [IO.File]::ReadAllText((Join-Path $dir $manifest))) { throw "Не совпадает манифест $manifest" }
+      [IO.File]::WriteAllText((Join-Path $stage $manifest), $body, (New-Object Text.UTF8Encoding $false))
+    }
+    if ([IO.File]::ReadAllText($marker) -cne (Get-DbSetManifest $stage $stamp $snapshotId)) { throw 'Неполный набор БД' }
+
+    $phase = 'moving'
+    foreach ($name in @('velafall.db', 'dementia.db', 'demension.db', 'sirena.db')) {
+      foreach ($suffix in @('', '-wal', '-shm')) {
+        $file = "$name$suffix"
+        $source = Join-Path $DataDir $file
+        if (-not (Test-DbFile $source)) { continue }
+        [IO.File]::Move($source, (Join-Path $live $file))
+        if ($name -eq 'sirena.db' -and $files -notcontains 'sirena.db') { $keep = $true }
+      }
+    }
+
+    $phase = 'installing'
+    foreach ($file in $files) {
+      $target = Join-Path $DataDir $file
+      [IO.File]::Move((Join-Path $stage "$file.$stamp"), $target)
+      if ((Get-DbFileHash $target) -cne (Get-DbFileHash (Join-Path $dir "$file.$stamp"))) {
+        throw "Проверка установленной копии $file не прошла"
+      }
+    }
+    # Переименование в том же каталоге фиксирует замену. При первой миграции сохраняем
+    # всю отложенную версию вместе с Sirena на случай ручного извлечения новых событий.
+    [IO.Directory]::Move($pending, $quarantine)
+    if ($keep) {
+      Remove-Item -LiteralPath (Join-Path $quarantine 'new') -Recurse -Force -ErrorAction SilentlyContinue
+      Write-DbMessage "Базы неудачного обновления, включая новую sirena.db, отложены в $quarantine\live"
+    } else {
+      Remove-Item -LiteralPath $quarantine -Recurse -Force -ErrorAction SilentlyContinue
     }
     return $true
   } catch {
+    Write-DbMessage $_.Exception.GetBaseException().Message
     return $false
-  }
-}
-
-function Move-QuarantinedDbBack($dataDir, $quarantined) { # лучшее усилие после ошибки: оригиналы всё ещё лежат в карантине
-  foreach ($item in $quarantined) {
-    try {
-      $target = Join-Path $dataDir $item.Name
-      if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction Stop }
-      [IO.File]::Move($item.QuarantinePath, $target)
-    } catch {}
-  }
-}
-
-function Restore-DbBackups($stamp, $names) { # проверенные копии одного запуска без удаления живой БД заранее
-  $allEntries = @()
-  foreach ($name in $names) {
-    if (-not (Test-DbBackup $name $stamp)) { return $false }
-    $entries = Get-DbBackupEntries $name $stamp
-    if ($null -eq $entries) { return $false }
-    foreach ($entry in $entries) {
-      $allEntries += [pscustomobject]@{
-        Name = $name
-        File = $entry.File
-        Size = $entry.Size
-        Hash = $entry.Hash
-        BackupPath = $entry.BackupPath
-        Suffix = $entry.Suffix
-      }
-    }
-  }
-  if ($allEntries.Count -eq 0) { return $false }
-
-  $dataDir = $DataDir
-  $stage = Join-Path $dataDir ".db-restore-new-$PID"
-  $live = Join-Path $dataDir ".db-restore-live-$PID"
-  $quarantined = @()
-
-  try {
-    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Path $stage -Force -ErrorAction Stop | Out-Null
-    New-Item -ItemType Directory -Path $live -Force -ErrorAction Stop | Out-Null
-
-    # Все части копируются во временный каталог и проверяются по SHA-256 до того,
-    # как будет тронута хотя бы одна живая часть БД.
-    foreach ($entry in $allEntries) {
-      $staged = Join-Path $stage $entry.File
-      [IO.File]::Copy($entry.BackupPath, $staged, $true)
-      $stagedItem = Get-Item -LiteralPath $staged -ErrorAction Stop
-      $stagedHash = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLower()
-      if ($stagedItem.Length -ne $entry.Size -or $stagedHash -ne $entry.Hash) { throw "Проверка копии $($entry.File) не прошла" }
-    }
-
-    # Живые файлы не удаляются, а перемещаются в карантин: даже сбой на середине замены не оставляет нас без БД.
-    foreach ($dbFile in @('velafall.db', 'dementia.db', 'demension.db')) {
-      foreach ($suffix in @('', '-wal', '-shm')) {
-        $fileName = "$dbFile$suffix"
-        $source = Join-Path $dataDir $fileName
-        if (Test-Path -LiteralPath $source) {
-          $quarantinePath = Join-Path $live $fileName
-          [IO.File]::Move($source, $quarantinePath)
-          $quarantined += [pscustomobject]@{ Name = $fileName; QuarantinePath = $quarantinePath }
+  } finally {
+    if ($created -and [IO.Directory]::Exists($pending)) {
+      $ok = $true
+      if ($phase -eq 'installing') {
+        foreach ($file in $files) {
+          try { [IO.File]::Delete((Join-Path $DataDir $file)) } catch { $ok = $false }
         }
       }
+      if ($phase -ne 'preparing') {
+        foreach ($source in [IO.Directory]::GetFiles($live)) {
+          try { [IO.File]::Move($source, (Join-Path $DataDir ([IO.Path]::GetFileName($source)))) } catch { $ok = $false }
+        }
+      }
+      if ($ok) {
+        # Для live только удаление пустого каталога, чтобы не потерять оставшиеся оригиналы.
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        try {
+          if ([IO.Directory]::Exists($live)) { [IO.Directory]::Delete($live) }
+          [IO.Directory]::Delete($pending)
+        } catch { $ok = $false }
+      }
+      if (-not $ok) { Write-DbMessage "Нужна ручная проверка БД. Исходные файлы сохранены в $DataDir и $live." }
     }
-  } catch {
-    Move-QuarantinedDbBack $dataDir $quarantined
-    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
-    return $false
   }
+}
+# END DB SNAPSHOT
 
-  try {
-    foreach ($entry in $allEntries) {
-      $target = Join-Path $dataDir "$($entry.Name)$($entry.Suffix)"
-      [IO.File]::Move((Join-Path $stage $entry.File), $target)
-      $targetItem = Get-Item -LiteralPath $target -ErrorAction Stop
-      $targetHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLower()
-      if ($targetItem.Length -ne $entry.Size -or $targetHash -ne $entry.Hash) { throw "Проверка установленной копии $($entry.File) не прошла" }
+function Remove-OldDbSnapshots($dir, $current) {
+  # Пять запусков, а не пять отдельных БД. Текущий сохраняется даже после перевода часов назад.
+  $stamps = Get-ChildItem -LiteralPath $dir -File -Force | ForEach-Object {
+    if ($_.Name -match '^((velafall|dementia|demension|sirena)\.db|databases)\.([0-9]{8}-[0-9]{6})(\.complete)?$' -and $Matches[3] -ne $current) {
+      $Matches[3]
     }
-  } catch {
-    # После начала замены сначала убираем новые части восстанавливаемых БД, затем возвращаем оригиналы из карантина.
-    foreach ($name in $names) {
+  } | Sort-Object -Unique -Descending | Select-Object -Skip 4
+  foreach ($stamp in $stamps) {
+    Remove-Item -LiteralPath (Join-Path $dir "databases.$stamp.complete") -Force -ErrorAction SilentlyContinue
+    foreach ($name in @('velafall.db', 'dementia.db', 'demension.db', 'sirena.db')) {
+      Remove-Item -LiteralPath (Join-Path $dir "$name.$stamp.complete") -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath (Join-Path $dir "$name.$stamp.complete.held") -Force -ErrorAction SilentlyContinue
       foreach ($suffix in @('', '-wal', '-shm')) {
-        Remove-Item -LiteralPath (Join-Path $dataDir "$name$suffix") -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $dir "$name$suffix.$stamp") -Force -ErrorAction SilentlyContinue
       }
     }
-    Move-QuarantinedDbBack $dataDir $quarantined
-    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
-    return $false
   }
+}
 
-  Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $live -Recurse -Force -ErrorAction SilentlyContinue
-  return $true
+function Save-DbBackups {
+  $ErrorActionPreference = 'Stop'
+  $dir = Join-Path $DataDir 'backups'
+  [void][IO.Directory]::CreateDirectory($dir)
+  $folder = Get-Item -LiteralPath $dir -Force
+  if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Ссылка вместо каталога $dir" }
+  Set-RestrictedAcl -Item $folder
+  $snapshotId = if ($env:VELAFALL_DB_SNAPSHOT_ID) { $env:VELAFALL_DB_SNAPSHOT_ID } else { [guid]::NewGuid().ToString('N') }
+  if ($snapshotId -cnotmatch '^[0-9a-f]{32}$') { throw 'Недопустимый идентификатор снимка БД' }
+  while ($true) {
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $stage = Join-Path $dir ".snapshot-$stamp"
+    if (Test-Path -LiteralPath $stage) { Start-Sleep 1; continue }
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    if (-not (Get-ChildItem -LiteralPath $dir -Force -Filter "*.$stamp") -and
+        -not (Get-ChildItem -LiteralPath $dir -Force -Filter "*.$stamp.complete")) { break }
+    [IO.Directory]::Delete($stage)
+    Start-Sleep 1
+  }
+  try {
+    $files = @()
+    $manifests = @()
+    $encoding = New-Object Text.UTF8Encoding $false
+    foreach ($name in @('velafall.db', 'dementia.db', 'demension.db', 'sirena.db')) {
+      foreach ($suffix in @('', '-wal', '-shm')) {
+        $source = Join-Path $DataDir "$name$suffix"
+        if (-not (Test-DbFile $source)) { continue }
+        if (-not (Test-DbFile (Join-Path $DataDir $name))) { throw "Часть $name$suffix без основной БД" }
+        $file = "$name$suffix.$stamp"
+        $target = Join-Path $stage $file
+        [IO.File]::Copy($source, $target)
+        if ((Get-DbFileHash $source) -cne (Get-DbFileHash $target)) { throw "Ошибка копирования $file" }
+        $files += $file
+      }
+      if (Test-DbFile (Join-Path $stage "$name.$stamp")) {
+        $manifest = "$name.$stamp.complete"
+        [IO.File]::WriteAllText((Join-Path $stage $manifest), (Get-DbBackupManifest $stage $name $stamp), $encoding)
+        $manifests += $manifest
+      }
+    }
+    # Маркеры v1 видны старому updater только после подготовки обеих баз. Общий публикуется последним.
+    $marker = "databases.$stamp.complete"
+    [IO.File]::WriteAllText((Join-Path $stage $marker), (Get-DbSetManifest $stage $stamp $snapshotId), $encoding)
+    foreach ($file in ($files + $manifests + $marker)) {
+      [IO.File]::Move((Join-Path $stage $file), (Join-Path $dir $file))
+    }
+    $script:DbBackupStamp = $stamp
+    $script:DbSnapshotId = $snapshotId
+  } finally {
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Remove-OldDbSnapshots $dir $stamp
+  Write-Ok "✓ Резервная копия БД: $dir\$marker"
 }
 
 function Print-PendingCredentials {
@@ -366,19 +438,32 @@ function Restore-StoppedService {
       }
       $script:ServiceId = 'dementia'
     }
+    # Новая служба могла запуститься и держать обе БД даже после неудачного health.
+    Stop-PanelService
     $dbRestoreOk = $true
     Write-Warn2 'Установка прервана — восстанавливаю прежнюю сборку панели...'
     if (Test-RuntimeBackupComplete) {
       if (-not (Restore-RuntimeBackup)) { Write-Warn2 'Не удалось полностью восстановить прежнюю сборку из снимка.' }
     }
-    # Управляемое обновление откатывает update-panel.ps1 сам после возврата ненулевого кода — здесь БД не трогаем.
-    if ($env:VELAFALL_UPDATE_MANAGED -ne '1' -and $script:DbBackupStamp) {
+    # Управляемое обновление откатывает update-panel.ps1 сам. Updater прежнего релиза
+    # не передаёт id снимка и не знает о Sirena. Возвращаем ему согласованный набор,
+    # не запуская службу, а манифест v1 оставляем для его повторной проверки основной БД.
+    if ($script:DbBackupStamp -and ($env:VELAFALL_UPDATE_MANAGED -ne '1' -or -not $env:VELAFALL_DB_SNAPSHOT_ID)) {
       $dbRestoreOk = $false
-      if (Restore-DbBackups $script:DbBackupStamp $script:DbBackupNames) {
+      if (Restore-DbBackups $script:DbBackupStamp $script:DbSnapshotId) {
         $dbRestoreOk = $true
         Write-Ok '✓ БД восстановлена из проверенного снимка этого обновления.'
       } else {
-        Write-Warn2 "Не удалось проверить или восстановить снимок БД этого обновления в $($script:DbBackupDir). Живая БД сохранена без замены или возвращена из карантина."
+        Write-Warn2 "Не удалось проверить или восстановить снимок БД этого обновления в $DataDir\backups."
+        # Старый updater не проверяет общий маркер. Исключаем частичный откат только основной БД.
+        if ($env:VELAFALL_UPDATE_MANAGED -eq '1' -and -not $env:VELAFALL_DB_SNAPSHOT_ID) {
+          foreach ($name in @('velafall.db', 'dementia.db', 'demension.db')) {
+            $manifest = Join-Path $DataDir "backups\$name.$script:DbBackupStamp.complete"
+            if ([IO.File]::Exists($manifest)) {
+              try { [IO.File]::Move($manifest, "$manifest.held") } catch { Write-Warn2 "Не удалось отозвать $manifest" }
+            }
+          }
+        }
       }
     }
     if ($env:VELAFALL_UPDATE_MANAGED -ne '1') {
@@ -387,7 +472,7 @@ function Restore-StoppedService {
         try { Start-Service $ServiceId -ErrorAction Stop } catch {}
       } else {
         Write-Warn2 'Прежняя служба не запущена автоматически: новая версия могла изменить схему БД, а целый проверенный снимок недоступен.'
-        Write-Warn2 "Восстановите файлы вручную из $($script:DbBackupDir) и запустите службу: Start-Service $ServiceId"
+        Write-Warn2 "Восстановите файлы вручную из $DataDir\backups и запустите службу: Start-Service $ServiceId"
       }
     }
   }
@@ -715,6 +800,10 @@ if ($listeners) {
   }
 }
 
+if (Test-Path -LiteralPath (Join-Path $DataDir '.db-restore-pending')) {
+  throw "Предыдущий откат БД прерван. Проверьте исходные файлы в $DataDir и $DataDir\.db-restore-pending\live."
+}
+
 # ====================== [3/7] Код панели ======================
 Write-Info "`n[3/7] Развертывание кодовой базы в $InstallDir..."
 if (-not (Test-Path $InstallDir)) { New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null }
@@ -745,62 +834,7 @@ if ($Update) {
   try {
     Stop-PanelService
     $script:ServiceStopped = $true
-    # Резервная копия БД перед обновлением (как в install.sh): data\backups\velafall.db[-wal|-shm].stamp, не более 5 наборов.
-    # Если рядом есть и velafall.db, и прежний demension.db, сохраняются все существующие наборы с одной отметкой времени.
-    $hasDb = $false
-    foreach ($dbName in @('velafall.db', 'dementia.db', 'demension.db')) {
-      if (Test-Path (Join-Path $DataDir $dbName) -PathType Leaf) { $hasDb = $true }
-    }
-    if ($hasDb) {
-      $backupDir = Join-Path $DataDir 'backups'
-      New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
-      $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-      while (Get-ChildItem $backupDir -Filter "*.$stamp" -ErrorAction SilentlyContinue) { Start-Sleep 1; $stamp = Get-Date -Format 'yyyyMMdd-HHmmss' }
-      $backupNames = @()
-      foreach ($dbName in @('velafall.db', 'dementia.db', 'demension.db')) {
-        $dbPath = Join-Path $DataDir $dbName
-        if (-not (Test-Path $dbPath -PathType Leaf)) { continue }
-        $copiedBackupFiles = @()
-        foreach ($suffix in @('', '-wal', '-shm')) {
-          $src = Join-Path $DataDir "$dbName$suffix"
-          $backupFile = "$dbName$suffix.$stamp"
-          if (Test-Path $src -PathType Leaf) {
-            Copy-Item $src (Join-Path $backupDir $backupFile) -Force
-            $copiedBackupFiles += $backupFile
-          }
-        }
-        # Манифест появляется только после успешного копирования всех частей: оборванный набор
-        # (например, основной файл без WAL) не должен быть выбран откатом.
-        $manifest = Join-Path $backupDir "$dbName.$stamp.complete"
-        $manifestTmp = "$manifest.tmp"
-        $manifestLines = @('dementia-db-backup-v1')
-        foreach ($backupFile in $copiedBackupFiles) {
-          $backupPath = Join-Path $backupDir $backupFile
-          $manifestLines += "$backupFile $((Get-Item -LiteralPath $backupPath).Length) $((Get-FileHash -LiteralPath $backupPath -Algorithm SHA256).Hash.ToLower())"
-        }
-        [IO.File]::WriteAllText($manifestTmp, ($manifestLines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
-        Move-Item -LiteralPath $manifestTmp -Destination $manifest -Force
-        $backupNames += $dbName
-      }
-      # Только теперь снимок считается снимком этого запуска: все существовавшие файлы БД имеют полный манифест.
-      if ($backupNames.Count -gt 0) {
-        $script:DbBackupDir = $backupDir
-        $script:DbBackupStamp = $stamp
-        $script:DbBackupNames = $backupNames
-      }
-      # Храним только 5 новейших наборов (WAL/SHM и манифест удаляются вместе с основным файлом)
-      $sets = Get-ChildItem $backupDir -Filter '*.db.????????-??????' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^(velafall|dementia|demension)\.db\.(\d{8}-\d{6})$' } |
-        Sort-Object { $_.Name.Substring($_.Name.Length - 15) } -Descending
-      $sets | Select-Object -Skip 5 | ForEach-Object {
-        $m = [regex]::Match($_.Name, '^(velafall|dementia|demension)\.db\.(\d{8}-\d{6})$')
-        Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
-        Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-wal.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
-        Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db-shm.$($m.Groups[2].Value)") -Force -ErrorAction SilentlyContinue
-        Remove-Item (Join-Path $backupDir "$($m.Groups[1].Value).db.$($m.Groups[2].Value).complete") -Force -ErrorAction SilentlyContinue
-      }
-      Write-Ok "✓ Резервная копия БД: $backupDir (отметка $stamp)"
-    }
+    Save-DbBackups
   } catch {
     Restore-StoppedService
     Print-PendingCredentials

@@ -1,5 +1,7 @@
 import { db } from '../db/index.js';
 import { TelegramService } from './telegram.service.js';
+import { eventActor } from './event-context.js';
+import { isIP } from 'node:net';
 
 export type EventLevel = 'info' | 'warning' | 'error';
 
@@ -22,15 +24,23 @@ export class EventService {
     this.insertsSincePrune = 0;
   }
 
-  static log(input: EventLevel | 'warn', type: string, message: string, entity?: { kind: string; id: number | string }, options?: { silent: boolean }): void {
+  static log(input: EventLevel | 'warn', type: string, message: string, entity?: { kind: string; id: number | string },
+    options?: { silent?: boolean; actor?: string; ip?: string; service?: string; port?: number | null }): void {
     // Runtime-плагины, в частности Сирена, также используют короткое имя уровня.
     const level = input === 'warn' ? 'warning' : input;
-    db.prepare('INSERT INTO events(level, type, message, entity_kind, entity_id) VALUES (?, ?, ?, ?, ?)').run(
+    const audit = eventActor();
+    const ip = options?.ip ?? audit?.ip;
+    db.prepare(`INSERT INTO events(level, type, message, entity_kind, entity_id,
+      audit_actor, audit_ip, audit_service, audit_port) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       level,
       type.slice(0, 100),
       message.slice(0, 2000),
       entity?.kind.slice(0, 50) ?? null,
       entity ? String(entity.id).slice(0, 100) : null,
+      (options?.actor ?? audit?.actor)?.replace(/\p{Cc}/gu, ' ').slice(0, 100) ?? null,
+      ip && isIP(ip) ? ip : null,
+      options?.service?.slice(0, 64) ?? null,
+      options?.port ?? null,
     );
     this.insertsSincePrune++;
     if (this.insertsSincePrune >= this.PRUNE_EVERY) {

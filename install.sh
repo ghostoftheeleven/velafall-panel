@@ -39,7 +39,7 @@ INSTALL_DIR="/opt/velafall-panel"
 REPO_URL="https://github.com/ghostoftheeleven/velafall-panel.git"
 SERVICE="velafall.service"
 # Обновление из интерфейса запускает скрипт предыдущего релиза.
-VELAFALL_UPDATE_MANAGED="${VELAFALL_UPDATE_MANAGED:-${DEMENTIA_UPDATE_MANAGED:-}}"
+VELAFALL_UPDATE_MANAGED="${VELAFALL_UPDATE_MANAGED:-${DEMENTIA_UPDATE_MANAGED:-${DEMENSION_UPDATE_MANAGED:-}}}"
 LEGACY_DIR="/opt/demension-panel"
 LEGACY_SERVICE="demension.service"
 if { [ -d /opt/dementia-panel ] && [ ! -L /opt/dementia-panel ]; } ||
@@ -365,6 +365,11 @@ if [ -n "$(port_listeners "$PANEL_PORT")" ]; then
   fi
 fi
 
+if [ -e "$DATA_DIR/.db-restore-pending" ] || [ -L "$DATA_DIR/.db-restore-pending" ]; then
+  echo "Предыдущий откат БД прерван. Проверьте исходные файлы в $DATA_DIR и $DATA_DIR/.db-restore-pending/live." >&2
+  exit 1
+fi
+
 # 4. Clone or Update Repository
 echo -e "\n${CYAN}[3/7] Развертывание кодовой базы в ${INSTALL_DIR}...${NC}"
 # Новый код скачивается, пока панель ещё работает: при ошибке (нет сети, локальные правки) она остаётся запущенной
@@ -424,9 +429,8 @@ fi
 RUNTIME_BACKUP_DIR="$DATA_DIR/update-runtime"
 # Снимок БД именно этого запуска обновления. Отметка появляется только после полного набора манифестов:
 # до этого момента БД ещё не могла быть изменена новой версией, и откат данных не нужен.
-DB_BACKUP_DIR=""
 DB_BACKUP_STAMP=""
-DB_BACKUP_NAMES=()
+DB_SNAPSHOT_ID=""
 runtime_backup_complete() {
   [ -f "$RUNTIME_BACKUP_DIR/complete" ] &&
     [ -f "$RUNTIME_BACKUP_DIR/server-dist/index.js" ] &&
@@ -483,155 +487,221 @@ save_runtime_backup() {
   rm -rf "$previous"
 }
 
-write_db_backup_manifest() { # write_db_backup_manifest КАТАЛОГ БАЗА ОТМЕТКА — атомарная отметка целостного набора файлов
-  local backup_dir="$1" db_name="$2" stamp="$3" manifest tmp suffix backup_file size hash
-  manifest="$backup_dir/$db_name.$stamp.complete"
-  tmp="$manifest.tmp"
-  printf 'dementia-db-backup-v1\n' > "$tmp"
+# BEGIN DB SNAPSHOT — одинаковый код в install.sh и update-panel.sh (оба распространяются отдельными файлами).
+db_snapshot_id() {
+  od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
+}
+
+db_file_hash() {
+  sha256sum < "$1" | awk '{print $1}'
+}
+
+# Канонический v1 читается и уже установленным updater. При проверке повторяем его из самих файлов:
+# пути из манифеста никогда не используются как аргументы команд.
+db_backup_manifest() {
+  local dir="$1" name="$2" stamp="$3" suffix file size hash
+  printf 'dementia-db-backup-v1\n'
   for suffix in "" "-wal" "-shm"; do
-    backup_file="$backup_dir/$db_name$suffix.$stamp"
-    [ -f "$backup_file" ] || continue
-    size="$(stat -c '%s' "$backup_file")"
-    hash="$(sha256sum "$backup_file" | awk '{print $1}')"
-    printf '%s %s %s\n' "$db_name$suffix.$stamp" "$size" "$hash" >> "$tmp"
+    file="$dir/$name$suffix.$stamp"
+    [ ! -L "$file" ] || return 1
+    if [ -n "$suffix" ] && [ ! -e "$file" ]; then continue; fi
+    [ -f "$file" ] && { [ -n "$suffix" ] || [ -s "$file" ]; } || return 1
+    size=$(stat -c '%s' "$file") || return 1
+    hash=$(db_file_hash "$file") || return 1
+    printf '%s %s %s\n' "$name$suffix.$stamp" "$size" "$hash" || return 1
   done
-  chmod 600 "$tmp"
-  mv -f "$tmp" "$manifest"
 }
 
-verify_db_backup_manifest() { # verify_db_backup_manifest КАТАЛОГ БАЗА ОТМЕТКА — файлы, размеры и SHA-256 из манифеста
-  local backup_dir="$1" db_name="$2" stamp="$3" manifest first file size hash extra actual_size actual_hash seen_main=false count=0
-  manifest="$backup_dir/$db_name.$stamp.complete"
-  [ -f "$manifest" ] || return 1
-  IFS= read -r first < "$manifest" || return 1
-  [ "$first" = "dementia-db-backup-v1" ] || return 1
-  while read -r file size hash extra; do
-    [ -n "${file:-}" ] || continue
-    [ -z "${extra:-}" ] || return 1
-    case "$file" in
-      "$db_name.$stamp"|"$db_name-wal.$stamp"|"$db_name-shm.$stamp") ;;
-      *) return 1 ;;
-    esac
-    [ -f "$backup_dir/$file" ] || return 1
-    [[ "$size" =~ ^[0-9]+$ ]] || return 1
-    [[ "$hash" =~ ^[0-9a-f]{64}$ ]] || return 1
-    actual_size="$(stat -c '%s' "$backup_dir/$file" 2>/dev/null || true)"
-    actual_hash="$(sha256sum "$backup_dir/$file" 2>/dev/null | awk '{print $1}')"
-    [ "$actual_size" = "$size" ] || return 1
-    [ "$actual_hash" = "$hash" ] || return 1
-    if [ "$file" = "$db_name.$stamp" ]; then
-      seen_main=true
-      [ "$size" -gt 0 ] || return 1
+# Один маркер на попытку. В нём зафиксировано и отсутствие каждой БД, и точное содержимое
+# всех её манифестов. Даже одновременная потеря WAL и строки о нём нарушает проверку.
+db_set_manifest() {
+  local dir="$1" stamp="$2" id="$3" name manifest hash suffix
+  printf 'velafall-db-set-v1 %s\n' "$id"
+  for name in velafall.db dementia.db demension.db sirena.db; do
+    manifest="$dir/$name.$stamp.complete"
+    [ ! -L "$manifest" ] || return 1
+    if [ -f "$manifest" ]; then
+      hash=$(db_file_hash "$manifest") || return 1
+    else
+      [ ! -e "$manifest" ] || return 1
+      for suffix in "" "-wal" "-shm"; do
+        [ ! -e "$dir/$name$suffix.$stamp" ] && [ ! -L "$dir/$name$suffix.$stamp" ] || return 1
+      done
+      hash=absent
     fi
-    count=$((count + 1))
-  done < <(tail -n +2 "$manifest")
-  [ "$seen_main" = true ] && [ "$count" -ge 1 ]
-}
-
-move_quarantined_db_back() { # лучшее усилие после ошибки: оригиналы всё ещё лежат в карантине
-  local data_dir="$1" live="$2" q base
-  for q in "$live"/*; do
-    [ -e "$q" ] || continue
-    base="${q##*/}"
-    mv -f "$q" "$data_dir/$base" 2>/dev/null || true
+    printf '%s %s\n' "$name" "$hash" || return 1
   done
 }
 
-restore_quarantined_db_after_partial_write() { # после начала замены сначала убираем новые части, затем возвращаем оригиналы
-  local data_dir="$1" live="$2" backup_name suffix
-  shift 2
-  for backup_name in "$@"; do
+# Выход по ошибке или сигналу во время замены. Не удаляем последние экземпляры оригиналов,
+# если даже их возврат не удался. После SIGKILL каталог также переживает перезапуск сценария.
+undo_db_restore() {
+  trap '' HUP INT TERM
+  local file ok=true
+  [ -d "$pending" ] || return 0
+  if [ "$phase" = installing ]; then
+    for file in "${files[@]}"; do
+      rm -f -- "$DATA_DIR/$file" || ok=false
+    done
+  fi
+  if [ "$phase" != preparing ]; then
+    for file in "$pending/live"/*; do
+      [ -e "$file" ] || continue
+      mv -fT -- "$file" "$DATA_DIR/${file##*/}" || ok=false
+    done
+  fi
+  # Только rmdir для live: ошибка чтения каталога не должна привести к потере оригиналов.
+  if [ "$ok" = true ]; then
+    rm -rf -- "$pending/new"
+    if [ -d "$pending/live" ]; then rmdir -- "$pending/live" || ok=false; fi
+    rmdir -- "$pending" || ok=false
+  fi
+  if [ "$ok" != true ]; then
+    echo "Нужна ручная проверка БД. Исходные файлы сохранены в $DATA_DIR и $pending/live." >&2
+  fi
+}
+
+restore_db_backups() (
+  local stamp="$1" id="$2" dir="$DATA_DIR/backups" pending="$DATA_DIR/.db-restore-pending"
+  local marker expected name file suffix source stage quarantine phase=preparing keep=false
+  local files=()
+  [[ "$stamp" =~ ^[0-9]{8}-[0-9]{6}$ && "$id" =~ ^[0-9a-f]{32}$ ]] || exit 1
+  marker="$dir/databases.$stamp.complete"
+  [ -f "$marker" ] && [ ! -L "$marker" ] && [ ! -L "$dir" ] || exit 1
+  expected=$(db_set_manifest "$dir" "$stamp" "$id") || exit 1
+  cmp -s "$marker" <(printf '%s\n' "$expected") || exit 1
+
+  stage="$pending/new"
+  quarantine="$DATA_DIR/db-quarantine-$stamp-$id"
+  [ ! -e "$quarantine" ] && [ ! -L "$quarantine" ] || exit 1
+  mkdir -m 700 -- "$pending" || exit 1
+  trap undo_db_restore EXIT
+  trap 'exit 1' HUP INT TERM
+  mkdir -m 700 -- "$stage" "$pending/live" || exit 1
+  for name in velafall.db dementia.db demension.db sirena.db; do
+    [ -f "$dir/$name.$stamp.complete" ] || continue
     for suffix in "" "-wal" "-shm"; do
-      rm -f "$data_dir/$backup_name$suffix"
+      file="$name$suffix"
+      source="$dir/$file.$stamp"
+      [ ! -L "$source" ] || exit 1
+      [ -e "$source" ] || continue
+      [ -f "$source" ] && cp -a -- "$source" "$stage/$file.$stamp" || exit 1
+      files+=("$file")
+    done
+    # Размеры и SHA-256 проверяются на подготовленных копиях до перемещения хоть одного оригинала.
+    expected=$(db_backup_manifest "$stage" "$name" "$stamp") || exit 1
+    printf '%s\n' "$expected" > "$stage/$name.$stamp.complete" || exit 1
+    cmp -s "$dir/$name.$stamp.complete" "$stage/$name.$stamp.complete" || exit 1
+  done
+  expected=$(db_set_manifest "$stage" "$stamp" "$id") || exit 1
+  cmp -s "$marker" <(printf '%s\n' "$expected") || exit 1
+
+  phase=moving
+  for name in velafall.db dementia.db demension.db sirena.db; do
+    for suffix in "" "-wal" "-shm"; do
+      file="$name$suffix"
+      source="$DATA_DIR/$file"
+      [ ! -L "$source" ] || exit 1
+      [ -e "$source" ] || continue
+      [ -f "$source" ] && mv -T -- "$source" "$pending/live/$file" || exit 1
+      if [ "$name" = sirena.db ] && [ ! -f "$stage/sirena.db.$stamp.complete" ]; then keep=true; fi
     done
   done
-  move_quarantined_db_back "$data_dir" "$live"
+
+  phase=installing
+  for file in "${files[@]}"; do
+    mv -T -- "$stage/$file.$stamp" "$DATA_DIR/$file" || exit 1
+    cmp -s "$dir/$file.$stamp" "$DATA_DIR/$file" || exit 1
+  done
+  # Переименование в том же каталоге фиксирует замену. При первой миграции оставляем всю
+  # отложенную версию вместе с созданной Sirena на случай ручного извлечения новых событий.
+  mv -T -- "$pending" "$quarantine" || exit 1
+  trap - EXIT HUP INT TERM
+  if [ "$keep" = true ]; then
+    rm -rf -- "$quarantine/new"
+    echo "Базы неудачного обновления, включая новую sirena.db, отложены в $quarantine/live"
+  else
+    rm -rf -- "$quarantine" || echo "Не удалось очистить $quarantine" >&2
+  fi
+)
+# END DB SNAPSHOT
+
+# Готовим все части во временном каталоге. Маркеры v1 видны старому updater лишь после
+# подготовки обеих баз, общий маркер публикуется последним.
+write_db_snapshot() (
+  local dir="$1" stage="$2" stamp="$3" id="$4" name suffix source target file
+  local parts=() manifests=()
+  umask 077
+  trap 'rm -rf -- "$stage"' EXIT
+  trap 'exit 1' HUP INT TERM
+  for name in velafall.db dementia.db demension.db sirena.db; do
+    for suffix in "" "-wal" "-shm"; do
+      source="$DATA_DIR/$name$suffix"
+      [ ! -L "$source" ] || exit 1
+      [ -e "$source" ] || continue
+      [ -f "$source" ] && [ -s "$DATA_DIR/$name" ] || exit 1
+      target="$stage/$name$suffix.$stamp"
+      cp -a -- "$source" "$target" && chmod 600 "$target" && cmp -s "$source" "$target" || exit 1
+      parts+=("$name$suffix.$stamp")
+    done
+    if [ -f "$stage/$name.$stamp" ]; then
+      db_backup_manifest "$stage" "$name" "$stamp" > "$stage/$name.$stamp.complete" || exit 1
+      manifests+=("$name.$stamp.complete")
+    fi
+  done
+  db_set_manifest "$stage" "$stamp" "$id" > "$stage/databases.$stamp.complete" || exit 1
+  for file in "${parts[@]}" "${manifests[@]}" "databases.$stamp.complete"; do
+    mv -T -- "$stage/$file" "$dir/$file" || exit 1
+  done
+)
+
+prune_db_snapshots() {
+  local dir="$1" current="$2" file name stamp suffix
+  local stamps=()
+  # Пять запусков, а не пять отдельных БД. Текущий сохраняется даже после перевода часов назад.
+  mapfile -t stamps < <(
+    for file in "$dir/"{velafall,dementia,demension,sirena}.db.* "$dir/"databases.*.complete; do
+      [ -f "$file" ] || continue
+      name=${file##*/}
+      if [[ "$name" =~ ^((velafall|dementia|demension|sirena)\.db|databases)\.([0-9]{8}-[0-9]{6})(\.complete)?$ ]] &&
+          [ "${BASH_REMATCH[3]}" != "$current" ]; then
+        printf '%s\n' "${BASH_REMATCH[3]}"
+      fi
+    done | LC_ALL=C sort -ru
+  )
+  for stamp in "${stamps[@]:4}"; do
+    rm -f -- "$dir/databases.$stamp.complete"
+    for name in velafall.db dementia.db demension.db sirena.db; do
+      rm -f -- "$dir/$name.$stamp.complete" "$dir/$name.$stamp.complete.held"
+      for suffix in "" "-wal" "-shm"; do rm -f -- "$dir/$name$suffix.$stamp"; done
+    done
+  done
 }
 
-restore_db_backups() { # restore_db_backups ОТМЕТКА БАЗА... — проверенные копии одного запуска без удаления живой БД заранее
-  local stamp="$1" backup_dir="${DB_BACKUP_DIR:-$DATA_DIR/backups}" data_dir="$DATA_DIR" manifest stage live
-  local db_name file size hash extra suffix target i actual_size actual_hash name
-  local files=() sizes=() hashes=() targets=() db_names=()
-  shift
-  db_names=("$@")
-  [ "${#db_names[@]}" -gt 0 ] || return 1
-  stage="$data_dir/.db-restore-new.$$"
-  live="$data_dir/.db-restore-live.$$"
-  rm -rf "$stage" "$live"
-  mkdir -p "$stage" "$live" || return 1
-
-  # Сначала строго проверяются манифесты и SHA-256 всех частей всех БД, которые были сохранены
-  # в этом запуске обновления. Неполный или повреждённый набор не считается снимком.
-  for db_name in "${db_names[@]}"; do
-    manifest="$backup_dir/$db_name.$stamp.complete"
-    if ! verify_db_backup_manifest "$backup_dir" "$db_name" "$stamp"; then
-      rm -rf "$stage" "$live"
-      return 1
-    fi
-    while read -r file size hash extra; do
-      [ -n "${file:-}" ] || continue
-      files+=("$file")
-      sizes+=("$size")
-      hashes+=("$hash")
-      suffix=""
-      if [ "$file" = "$db_name-wal.$stamp" ]; then suffix="-wal"; fi
-      if [ "$file" = "$db_name-shm.$stamp" ]; then suffix="-shm"; fi
-      targets+=("$data_dir/$db_name$suffix")
-    done < <(tail -n +2 "$manifest")
-  done
-  if [ "${#files[@]}" -eq 0 ]; then
-    rm -rf "$stage" "$live"
-    return 1
-  fi
-
-  # Все части копируются во временный каталог, сверяются с размером/SHA-256 из манифеста и побайтово
-  # с резервной копией до того, как будет тронута хотя бы одна живая часть БД.
-  for i in "${!files[@]}"; do
-    file="${files[$i]}"
-    if ! cp -a "$backup_dir/$file" "$stage/$file" || ! cmp -s "$backup_dir/$file" "$stage/$file"; then
-      rm -rf "$stage" "$live"
-      return 1
-    fi
-    actual_size="$(stat -c '%s' "$stage/$file" 2>/dev/null || true)"
-    actual_hash="$(sha256sum "$stage/$file" 2>/dev/null | awk '{print $1}')"
-    if [ "$actual_size" != "${sizes[$i]}" ] || [ "$actual_hash" != "${hashes[$i]}" ]; then
-      rm -rf "$stage" "$live"
-      return 1
-    fi
-  done
-
-  # Живые файлы не удаляются, а перемещаются в карантин: даже сбой на середине замены не оставляет нас без БД.
-  for name in velafall.db dementia.db demension.db; do
-    for suffix in "" "-wal" "-shm"; do
-      if [ -e "$data_dir/$name$suffix" ] || [ -L "$data_dir/$name$suffix" ]; then
-        if ! mv "$data_dir/$name$suffix" "$live/$name$suffix"; then
-          move_quarantined_db_back "$data_dir" "$live"
-          rm -rf "$stage" "$live"
-          return 1
-        fi
+save_db_backups() {
+  local dir="$DATA_DIR/backups" stamp stage file
+  [ ! -L "$dir" ] && mkdir -p -- "$dir" && chmod 700 "$dir" || return 1
+  DB_SNAPSHOT_ID="${VELAFALL_DB_SNAPSHOT_ID:-$(db_snapshot_id)}"
+  [[ "$DB_SNAPSHOT_ID" =~ ^[0-9a-f]{32}$ ]] || return 1
+  while true; do
+    stamp=$(date +%Y%m%d-%H%M%S) || return 1
+    stage="$dir/.snapshot-$stamp"
+    if [ -d "$stage" ]; then sleep 1; continue; fi
+    mkdir -m 700 -- "$stage" || return 1
+    # Учитываем также оставшиеся от прерванной попытки WAL, SHM и манифесты.
+    for file in "$dir/"*."$stamp" "$dir/"*."$stamp.complete"; do
+      if [ -e "$file" ] || [ -L "$file" ]; then
+        rmdir -- "$stage" || return 1
+        sleep 1
+        continue 2
       fi
     done
+    break
   done
-
-  for i in "${!files[@]}"; do
-    file="${files[$i]}"
-    target="${targets[$i]}"
-    if ! mv "$stage/$file" "$target" || ! cmp -s "$backup_dir/$file" "$target"; then
-      restore_quarantined_db_after_partial_write "$data_dir" "$live" "${db_names[@]}"
-      rm -rf "$stage" "$live"
-      return 1
-    fi
-    actual_size="$(stat -c '%s' "$target" 2>/dev/null || true)"
-    actual_hash="$(sha256sum "$target" 2>/dev/null | awk '{print $1}')"
-    if [ "$actual_size" != "${sizes[$i]}" ] || [ "$actual_hash" != "${hashes[$i]}" ]; then
-      restore_quarantined_db_after_partial_write "$data_dir" "$live" "${db_names[@]}"
-      rm -rf "$stage" "$live"
-      return 1
-    fi
-  done
-
-  rm -rf "$stage" "$live"
-  return 0
+  write_db_snapshot "$dir" "$stage" "$stamp" "$DB_SNAPSHOT_ID" || return 1
+  DB_BACKUP_STAMP="$stamp"
+  prune_db_snapshots "$dir" "$stamp"
+  echo "Резервная копия БД: $dir/databases.$stamp.complete"
 }
 
 restore_stopped_service() {
@@ -644,18 +714,34 @@ restore_stopped_service() {
     local db_restore_ok=true
     echo -e "${YELLOW}Установка прервана — восстанавливаю прежнюю сборку панели...${NC}"
     systemctl stop "$RESTORE_SERVICE" 2>/dev/null || true
+    if systemctl is-active --quiet "$RESTORE_SERVICE" 2>/dev/null; then
+      echo "Служба $RESTORE_SERVICE не остановлена. Замена БД отменена." >&2
+      return 0
+    fi
     if [ -n "${SAVED_ENV:-}" ] && [ -f "$SAVED_ENV" ]; then mv -f "$SAVED_ENV" "$INSTALL_DIR/server/.env"; fi
     if runtime_backup_complete; then
       restore_runtime_backup || echo -e "${YELLOW}Не удалось полностью восстановить прежнюю сборку из снимка.${NC}"
     fi
-    # Управляемое обновление откатывает update-panel.sh сам после возврата ненулевого кода — здесь БД не трогаем.
-    if [ "${VELAFALL_UPDATE_MANAGED:-}" != "1" ] && [ -n "${DB_BACKUP_STAMP:-}" ]; then
+    # Управляемое обновление откатывает update-panel.sh сам. Updater прежнего релиза
+    # не передаёт id снимка и не знает о Sirena. Возвращаем ему согласованный набор,
+    # не запуская службу, а манифест v1 оставляем для его повторной проверки основной БД.
+    if [ -n "${DB_BACKUP_STAMP:-}" ] && { [ "${VELAFALL_UPDATE_MANAGED:-}" != 1 ] || [ -z "${VELAFALL_DB_SNAPSHOT_ID:-}" ]; }; then
       db_restore_ok=false
-      if [ "${#DB_BACKUP_NAMES[@]}" -gt 0 ] && restore_db_backups "$DB_BACKUP_STAMP" "${DB_BACKUP_NAMES[@]}"; then
+      if restore_db_backups "$DB_BACKUP_STAMP" "$DB_SNAPSHOT_ID"; then
         db_restore_ok=true
         echo -e "${GREEN}✓ БД восстановлена из проверенного снимка этого обновления.${NC}"
       else
-        echo -e "${YELLOW}Не удалось проверить или восстановить снимок БД этого обновления в ${DB_BACKUP_DIR:-$DATA_DIR/backups}.${NC}"
+        echo -e "${YELLOW}Не удалось проверить или восстановить снимок БД этого обновления в $DATA_DIR/backups.${NC}"
+        # Старый updater не проверяет общий маркер. Убираем его разрешение на частичный
+        # откат одной основной БД, сохраняя и сами копии, и манифесты для ручной проверки.
+        if [ "${VELAFALL_UPDATE_MANAGED:-}" = 1 ] && [ -z "${VELAFALL_DB_SNAPSHOT_ID:-}" ]; then
+          local name manifest
+          for name in velafall.db dementia.db demension.db; do
+            manifest="$DATA_DIR/backups/$name.$DB_BACKUP_STAMP.complete"
+            [ -f "$manifest" ] || continue
+            mv -T -- "$manifest" "$manifest.held" || echo "Не удалось отозвать $manifest" >&2
+          done
+        fi
       fi
     fi
     if [ "${VELAFALL_UPDATE_MANAGED:-}" != "1" ]; then
@@ -664,7 +750,7 @@ restore_stopped_service() {
         systemctl start "$RESTORE_SERVICE" 2>/dev/null || true
       else
         echo -e "${YELLOW}Прежняя служба не запущена автоматически: новая версия могла изменить схему БД, а целый проверенный снимок недоступен.${NC}"
-        echo -e "${YELLOW}Восстановите файлы вручную из ${DB_BACKUP_DIR:-$DATA_DIR/backups} и запустите службу: systemctl start $RESTORE_SERVICE${NC}"
+        echo -e "${YELLOW}Восстановите файлы вручную из $DATA_DIR/backups и запустите службу: systemctl start $RESTORE_SERVICE${NC}"
       fi
     fi
   fi
@@ -679,50 +765,9 @@ if [ "$RENAME_LEGACY" = true ]; then
   echo -e "${GREEN}✓ Панель перенесена в ${INSTALL_DIR} (проект переименован в Velafall; ${LEGACY_DIR} — ссылка на новый каталог).${NC}"
 fi
 if [ "$UPDATE" = true ]; then
-  if [ -f "$DATA_DIR/dementia.db" ] || [ -f "$DATA_DIR/velafall.db" ] || [ -f "$DATA_DIR/demension.db" ]; then
-    BACKUP_DIR="$DATA_DIR/backups"
-    mkdir -p "$BACKUP_DIR"
-    STAMP=$(date +%Y%m%d-%H%M%S)
-    # Не перезаписываем предыдущий снимок и его WAL/SHM при двух обновлениях за одну секунду.
-    while compgen -G "$BACKUP_DIR/dementia.db*.$STAMP" >/dev/null ||
-          compgen -G "$BACKUP_DIR/velafall.db*.$STAMP" >/dev/null ||
-          compgen -G "$BACKUP_DIR/demension.db*.$STAMP" >/dev/null; do
-      sleep 1
-      STAMP=$(date +%Y%m%d-%H%M%S)
-    done
-    DB_BACKUP_DIR="$BACKUP_DIR"
-    DB_BACKUP_NAMES=()
-    for db_name in velafall.db dementia.db demension.db; do
-      [ -f "$DATA_DIR/$db_name" ] || continue
-      for suffix in "" "-wal" "-shm"; do
-        f="$DATA_DIR/$db_name$suffix"
-        [ -f "$f" ] || continue
-        cp -a "$f" "$BACKUP_DIR/$db_name$suffix.$STAMP"
-      done
-      # Манифест появляется только после успешного копирования всех частей: оборванный набор
-      # (например, основной файл без WAL) не должен быть выбран откатом.
-      write_db_backup_manifest "$BACKUP_DIR" "$db_name" "$STAMP"
-      DB_BACKUP_NAMES+=("$db_name")
-    done
-    # Только теперь снимок считается снимком этого запуска: все существовавшие файлы БД имеют полный манифест.
-    if [ "${#DB_BACKUP_NAMES[@]}" -gt 0 ]; then DB_BACKUP_STAMP="$STAMP"; fi
-    chmod -R go-rwx "$BACKUP_DIR"
-    # Считаем только основные файлы копий обоих имён БД, WAL и SHM удаляем вместе с ними.
-    # Каталоги резервных копий переноса и файлы других форматов остаются нетронутыми.
-    mapfile -t db_backups < <(
-      for f in "$BACKUP_DIR"/{velafall,dementia,demension}.db.*; do
-        [ -f "$f" ] || continue
-        name="${f##*/}"
-        if [[ "$name" =~ ^(velafall|dementia|demension)\.db\.([0-9]{8}-[0-9]{6})$ ]]; then
-          printf '%s %s\n' "${BASH_REMATCH[2]}" "${name%%.*}"
-        fi
-      done | LC_ALL=C sort -r
-    )
-    for entry in "${db_backups[@]:5}"; do
-      read -r stamp db_prefix <<< "$entry"
-      rm -f -- "$BACKUP_DIR/$db_prefix.db.$stamp" "$BACKUP_DIR/$db_prefix.db-wal.$stamp" "$BACKUP_DIR/$db_prefix.db-shm.$stamp" "$BACKUP_DIR/$db_prefix.db.$stamp.complete"
-    done
-    echo -e "${GREEN}✓ Резервная копия БД: ${BACKUP_DIR}/${DB_BACKUP_NAMES[0]}.${STAMP}${NC}"
+  if ! save_db_backups; then
+    echo "Не удалось сохранить полный снимок БД в $DATA_DIR/backups. Обновление прервано." >&2
+    exit 1
   fi
   save_runtime_backup
 fi

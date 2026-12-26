@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import zlib from 'node:zlib';
 
 /**
@@ -14,13 +15,20 @@ export const ARCHIVE_MAGIC = Buffer.from('DMPANEL1');
 export const ARCHIVE_FORMAT = 1;
 /** Предел размера расшифрованного архива (защита от «бомбы»); БД панели занимает единицы мегабайт */
 const MAX_PLAIN_BYTES = 1024 * 1024 * 1024;
+// Existing archives keep their gzip/JSON payload. When there is a second
+// database, keep the same authenticated envelope and frame only its contents.
+// Processing 1 MiB at a time avoids base64 strings the size of the SIEM store.
+const SIRENA_HEADER = Buffer.from('SIRENA1\n');
+export const ARCHIVE_BLOCK = 1024 ** 2;
+export const MAX_STORE_BYTES = 360 * ARCHIVE_BLOCK;
+export interface StoreSnapshot { size: number; blocks: Iterable<Buffer> }
 /** Файлы, которые разрешено восстановить из архива (архив не может записать произвольный путь) */
 /**
  * Имена в архиве — часть формата переноса между версиями: архив прежней панели (Demension) должен открываться новой.
  * Поэтому БД в архиве по-прежнему называется demension.db, а соль KDF не меняется.
  */
 export const ARCHIVE_DB_ENTRY = 'demension.db';
-export const ARCHIVE_FILES = [ARCHIVE_DB_ENTRY, 'secret.key', 'ssl/fullchain.pem', 'ssl/privkey.pem', 'ssl/acme-account.key'] as const;
+export const ARCHIVE_FILES = [ARCHIVE_DB_ENTRY, 'sirena.db', 'secret.key', 'ssl/fullchain.pem', 'ssl/privkey.pem', 'ssl/acme-account.key'] as const;
 export type ArchiveFileName = (typeof ARCHIVE_FILES)[number];
 
 // Без похожих символов (O/0, I/1): код вводят вручную
@@ -109,20 +117,85 @@ export function hashAuth(auth: string): string {
   return crypto.createHash('sha256').update(auth).digest('hex');
 }
 
-export function sealArchive(content: ArchiveContent, encKey: Buffer): Buffer {
+function* blocksOf(data: Buffer) {
+  for (let i = 0; i < data.length; i += ARCHIVE_BLOCK) yield data.subarray(i, i + ARCHIVE_BLOCK);
+}
+
+function lengthPrefix(n: number) {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32BE(n);
+  return bytes;
+}
+
+function* archiveParts(content: ArchiveContent, snapshot?: StoreSnapshot) {
+  const { 'sirena.db': db, ...files } = content.files;
+  if (db && snapshot) throw new MigrationArchiveError('Повторная база Сирены в архиве');
+  const store = snapshot ?? (db ? {size: db.length, blocks: blocksOf(db)} : null);
   const payload = {
     manifest: content.manifest,
-    files: Object.fromEntries(Object.entries(content.files).map(([name, data]) => [name, (data as Buffer).toString('base64')])),
+    files: Object.fromEntries(Object.entries(files).map(([name, data]) => [name, (data as Buffer).toString('base64')])),
   };
   const plain = zlib.gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'));
+  if (!store) {
+    yield plain;
+    return;
+  }
+  if (!store.size || store.size + (files[ARCHIVE_DB_ENTRY]?.length ?? 0) > MAX_STORE_BYTES) {
+    throw new MigrationArchiveError('Превышен лимит баз панели в архиве. Проверьте хранение Сирены и создайте отдельный снимок.');
+  }
+  yield Buffer.concat([SIRENA_HEADER, lengthPrefix(plain.length), lengthPrefix(store.size), plain]);
+  let remaining = store.size;
+  for (const chunk of store.blocks) {
+    if (!chunk.length || chunk.length !== Math.min(remaining, ARCHIVE_BLOCK)) throw new MigrationArchiveError('Некорректный блок базы Сирены');
+    const packed = zlib.gzipSync(chunk, {level: 1});
+    yield lengthPrefix(packed.length);
+    yield packed;
+    remaining -= chunk.length;
+  }
+  if (remaining) throw new MigrationArchiveError('Неполная копия базы Сирены');
+}
+
+export function sealArchive(content: ArchiveContent, encKey: Buffer, snapshot?: StoreSnapshot): Buffer {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', encKey, iv);
   cipher.setAAD(ARCHIVE_MAGIC);
-  const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
-  return Buffer.concat([ARCHIVE_MAGIC, iv, cipher.getAuthTag(), encrypted]);
+  const encrypted: Buffer[] = [];
+  for (const part of archiveParts(content, snapshot)) encrypted.push(cipher.update(part));
+  encrypted.push(cipher.final());
+  return Buffer.concat([ARCHIVE_MAGIC, iv, cipher.getAuthTag(), ...encrypted]);
 }
 
 export function openArchive(archive: Buffer, encKey: Buffer): ArchiveContent {
+  return decodeArchive(archive, encKey);
+}
+
+// The destination belongs to a private staging directory chosen by the caller.
+// No bytes are written until the entire encrypted envelope has been verified.
+export function openArchiveStaged(archive: Buffer, encKey: Buffer, destination: string) {
+  let fd: number | undefined;
+  let complete = false;
+  try {
+    const write = (data: Buffer) => {
+      fd ??= fs.openSync(destination, 'wx', 0o600);
+      fs.writeFileSync(fd, data);
+    };
+    const content = decodeArchive(archive, encKey, write);
+    if (content.files['sirena.db']) {
+      write(content.files['sirena.db']);
+      delete content.files['sirena.db'];
+    }
+    if (fd !== undefined) fs.fsyncSync(fd);
+    complete = true;
+    return { ...content, store: fd !== undefined ? destination : null };
+  } finally {
+    if (fd !== undefined) {
+      fs.closeSync(fd);
+      if (!complete) fs.rmSync(destination, {force:true});
+    }
+  }
+}
+
+function decodeArchive(archive: Buffer, encKey: Buffer, writeStore?: (data: Buffer) => void): ArchiveContent {
   const headerLength = ARCHIVE_MAGIC.length + 12 + 16;
   if (archive.length <= headerLength || !archive.subarray(0, ARCHIVE_MAGIC.length).equals(ARCHIVE_MAGIC)) {
     throw new MigrationArchiveError('Это не архив переноса панели Dementia (или файл повреждён)');
@@ -134,14 +207,25 @@ export function openArchive(archive: Buffer, encKey: Buffer): ArchiveContent {
     const decipher = crypto.createDecipheriv('aes-256-gcm', encKey, iv);
     decipher.setAAD(ARCHIVE_MAGIC);
     decipher.setAuthTag(tag);
-    plain = Buffer.concat([decipher.update(archive.subarray(headerLength)), decipher.final()]);
+    const body = decipher.update(archive.subarray(headerLength));
+    const tail = decipher.final();
+    plain = tail.length ? Buffer.concat([body, tail]) : body;
   } catch {
     throw new MigrationArchiveError('Не удалось расшифровать архив: неверный код переноса или файл повреждён');
   }
 
   let payload: any;
+  let storeBytes = 0, offset = 0;
   try {
-    payload = JSON.parse(zlib.gunzipSync(plain, { maxOutputLength: MAX_PLAIN_BYTES }).toString('utf8'));
+    let json = plain;
+    if (plain.subarray(0, SIRENA_HEADER.length).equals(SIRENA_HEADER)) {
+      const start = SIRENA_HEADER.length + 8;
+      offset = start + plain.readUInt32BE(SIRENA_HEADER.length);
+      storeBytes = plain.readUInt32BE(SIRENA_HEADER.length + 4);
+      if (offset >= plain.length || !storeBytes || storeBytes > MAX_STORE_BYTES) throw new Error();
+      json = plain.subarray(start, offset);
+    }
+    payload = JSON.parse(zlib.gunzipSync(json, { maxOutputLength: MAX_PLAIN_BYTES - storeBytes }).toString('utf8'));
   } catch {
     throw new MigrationArchiveError('Архив повреждён или слишком велик');
   }
@@ -159,6 +243,28 @@ export function openArchive(archive: Buffer, encKey: Buffer): ArchiveContent {
   }
   if (!files[ARCHIVE_DB_ENTRY] || !files['secret.key']) {
     throw new MigrationArchiveError('В архиве нет базы данных или ключа шифрования');
+  }
+  if (storeBytes) {
+    try {
+      if (files['sirena.db'] || storeBytes + files[ARCHIVE_DB_ENTRY].length > MAX_STORE_BYTES) throw new Error();
+      const restored = writeStore ? undefined : Buffer.alloc(storeBytes);
+      for (let pos = 0; pos < storeBytes; pos += ARCHIVE_BLOCK) {
+        const n = plain.readUInt32BE(offset);
+        offset += 4;
+        if (!n || n > 2 * ARCHIVE_BLOCK || offset + n > plain.length) throw new Error();
+        const size = Math.min(ARCHIVE_BLOCK, storeBytes - pos);
+        const data = zlib.gunzipSync(plain.subarray(offset, offset + n), {maxOutputLength: size});
+        if (data.length !== size) throw new Error();
+        if (restored) data.copy(restored, pos);
+        else writeStore!(data);
+        offset += n;
+      }
+      if (offset !== plain.length) throw new Error();
+      if (restored) files['sirena.db'] = restored;
+    } catch (error) {
+      if (error instanceof Error && 'syscall' in error) throw error;
+      throw new MigrationArchiveError('Повреждена копия базы Сирены');
+    }
   }
   return { manifest: manifest as MigrationManifest, files };
 }

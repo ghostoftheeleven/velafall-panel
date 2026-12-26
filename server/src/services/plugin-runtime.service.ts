@@ -1,4 +1,5 @@
 import { serviceAgent } from './service-workers.js';
+import { openSirenaStore } from './sirena-store.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -234,6 +235,7 @@ interface LoadedPluginState {
   version: string;
   router: Router;
   inFlight: number;
+  closeWhenIdle?: () => void;
   schedulerLifecycle: { cancelled: boolean };
   scheduledCallbacks: ScheduledCallbackState[];
   formatters: Map<string, SubscriptionFormatterFn>;
@@ -521,6 +523,21 @@ function cancelScheduledCallbacks(state: LoadedPluginState): void {
 
 function hasPendingPluginWork(state: LoadedPluginState): boolean {
   return state.inFlight > 0 || state.scheduledCallbacks.some((callback) => callback.running > 0);
+}
+
+function closeIfIdle(state: LoadedPluginState) {
+  if (!state.closeWhenIdle || hasPendingPluginWork(state)) return;
+  const close = state.closeWhenIdle;
+  state.closeWhenIdle = undefined;
+  close();
+}
+
+// Unloading is time-bounded. The underlying SSH or WSS operation and its
+// transactional write may still be running after an HTTP client disconnects.
+async function holdStore<T>(state: LoadedPluginState, run: () => T | Promise<T>): Promise<T> {
+  state.inFlight++;
+  try { return await run(); }
+  finally { state.inFlight--; closeIfIdle(state); }
 }
 
 async function unloadLoadedPluginState(pluginId: string, state: LoadedPluginState): Promise<void> {
@@ -1005,6 +1022,7 @@ export class PluginRuntime {
           // Счётчик снимается только по завершении самой задачи: зависшая задача не даёт запустить вторую.
           work.catch((err) => console.error(`[PLUGIN:${pluginId}]`, err)).finally(() => {
             callback.running -= 1;
+            closeIfIdle(state);
           });
           // Сторож не прерывает код плагина, но сообщает о зависании в журнал.
           withTimeout(work, PLUGIN_CALL_TIMEOUT_MS).catch((err) => {
@@ -1054,9 +1072,28 @@ export class PluginRuntime {
       healthChecks,
       lifecycleHooks: {},
     };
+    const sirena = pluginId === 'sirena' && Object.hasOwn(ctx, 'db') ? openSirenaStore(db) : null;
+    if (sirena) {
+      ctx.db = sirena.db;
+      ctx.transaction = sirena.transaction;
+      ctx.asyncHandler = <T extends express.Request = express.Request>(fn: Parameters<typeof asyncHandler<T>>[0]) =>
+        asyncHandler<T>((req,res,next) => holdStore(state, () => fn(req,res,next)));
+      if (ctx.registerNodeTeardown) {
+        const register = ctx.registerNodeTeardown;
+        ctx.registerNodeTeardown = handler => register(server => holdStore(state, () => handler(server)));
+      }
+    }
     try {
       const dispose = await mod.register(ctx);
-      state.dispose = typeof dispose === 'function' ? dispose : undefined;
+      state.dispose = async () => {
+        try { if (typeof dispose === 'function') await dispose(); }
+        finally {
+          if (sirena) {
+            state.closeWhenIdle = sirena.close;
+            closeIfIdle(state);
+          }
+        }
+      };
       state.lifecycleHooks = sdkVersion >= 6
         ? {
           onEnable: typeof mod.onEnable === 'function' ? mod.onEnable.bind(mod) : undefined,
@@ -1065,6 +1102,10 @@ export class PluginRuntime {
         }
         : {};
     } catch (err) {
+      if (!state.dispose && sirena) state.dispose = () => {
+        state.closeWhenIdle = sirena.close;
+        closeIfIdle(state);
+      };
       await unloadLoadedPluginState(pluginId, state);
       throw err;
     }
@@ -1390,6 +1431,7 @@ export class PluginRuntime {
         if (done) return;
         done = true;
         state.inFlight = Math.max(0, state.inFlight - 1);
+        closeIfIdle(state);
       };
       res.once('finish', release);
       res.once('close', release);

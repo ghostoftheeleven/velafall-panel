@@ -2,7 +2,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 /**
  * Скрипт обновления панели из интерфейса (src/scripts/update-panel.sh) на настоящих git и bash: настоящий репозиторий с
@@ -10,6 +11,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
  * остановка службы, резервная копия БД, изменение БД новой версией, перезапуск). Подменены systemctl, npm и curl.
  * Полный путь с настоящим install.sh проверяет server/test/install/upgrade.sh.
  *
+ * Блок PowerShell запускается с powershell.exe на Windows, pwsh при наличии или через TEST_PWSH.
  * На Windows нужен bash из Git for Windows: TEST_BASH=C:/Program Files/Git/bin/bash.exe (иначе тесты пропускаются).
  */
 
@@ -18,35 +20,45 @@ const script = path.resolve(__dirname, '../src/scripts/update-panel.sh');
 const slash = (p: string) => p.replace(/\\/g, '/');
 const ROLLBACK_TIMEOUT_MS = 120000;
 
-// install.sh релиза в тестовом репозитории
+function part(text: string, start: string, end: string) {
+  const from = text.indexOf(start);
+  const to = text.indexOf(end, from + start.length);
+  if (from < 0 || to < 0) throw new Error(`Нет блока ${start} … ${end}`);
+  return text.slice(from, to);
+}
+
+const rootDir = path.resolve(__dirname, '../..');
+const installer = fs.readFileSync(path.join(rootDir, 'install.sh'), 'utf8');
+const dbFunctions = part(installer, '# BEGIN DB SNAPSHOT', 'restore_stopped_service()');
+const dbTrap = part(installer, 'restore_stopped_service()', '# EXIT-ловушка в bash одна');
+const powershell = process.env.TEST_PWSH || (process.platform === 'win32' ? 'powershell.exe'
+  : spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Version'], { timeout: 5000 }).status === 0 ? 'pwsh' : '');
+const installerPs = fs.readFileSync(path.join(rootDir, 'install.ps1'), 'utf8');
+const updaterPs = fs.readFileSync(path.join(rootDir, 'server/src/scripts/update-panel.ps1'), 'utf8');
+
+// install.sh релиза в тестовом репозитории. Снимок создаёт код настоящего установщика.
 const FAKE_INSTALL = `#!/bin/bash
 set -e
 [ -f "$STUB_DIR/early-fail" ] && { echo "нет сети"; exit 1; }
 git -c safe.directory="$PWD" fetch --no-tags origin "+refs/tags/$PANEL_UPDATE_REF:refs/tags/$PANEL_UPDATE_REF"
 git -c safe.directory="$PWD" merge --ff-only "refs/tags/$PANEL_UPDATE_REF"
 systemctl stop velafall.service
-mkdir -p data/backups
-stamp=$(date +%Y%m%d-%H%M%S)
-for db in velafall.db demension.db; do
-  [ -f "data/$db" ] || continue
-  manifest="data/backups/$db.$stamp.complete"
-  printf 'dementia-db-backup-v1\\n' > "$manifest.tmp"
-  for suffix in "" "-wal" "-shm"; do
-    [ -f "data/$db$suffix" ] || continue
-    backup="$db$suffix.$stamp"
-    cp -a "data/$db$suffix" "data/backups/$backup"
-    size=$(stat -c '%s' "data/backups/$backup")
-    hash=$(sha256sum "data/backups/$backup" | awk '{print $1}')
-    printf '%s %s %s\\n' "$backup" "$size" "$hash" >> "$manifest.tmp"
-  done
-  if [ ! -f "$STUB_DIR/incomplete-db-backup" ]; then mv "$manifest.tmp" "$manifest"; else rm -f "$manifest.tmp"; fi
-done
-if [ -f "$STUB_DIR/corrupt-db-backup" ]; then
-  for manifest in data/backups/*.complete; do
-    [ -f "$manifest" ] || continue
-    backup=$(sed -n '2s/ .*//p' "$manifest")
-    [ -n "$backup" ] && printf 'corrupted\n' >> "data/backups/$backup"
-  done
+DATA_DIR="$PWD/data"
+${dbFunctions}
+if [ -f "$STUB_DIR/stale-db-snapshot" ]; then
+  # «Будущее» после перевода часов: корректный набор другой попытки выбирать нельзя.
+  (date() { echo 20991231-235959; }; VELAFALL_DB_SNAPSHOT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa save_db_backups)
+fi
+save_db_backups
+stamp=$DB_BACKUP_STAMP
+if [ -f "$STUB_DIR/incomplete-db-backup" ]; then rm "data/backups/velafall.db.$stamp.complete"; fi
+if [ -f "$STUB_DIR/corrupt-db-backup" ]; then echo corrupted >> "data/backups/velafall.db.$stamp"; fi
+if [ -f "$STUB_DIR/missing-set-marker" ]; then rm "data/backups/databases.$stamp.complete"; fi
+if [ -f "$STUB_DIR/corrupt-sirena-wal" ]; then echo corrupted >> "data/backups/sirena.db-wal.$stamp"; fi
+if [ -f "$STUB_DIR/lost-sirena-manifest" ]; then rm "data/backups/sirena.db.$stamp.complete"; fi
+if [ -f "$STUB_DIR/lost-sirena-shm" ]; then
+  rm "data/backups/sirena.db-shm.$stamp"
+  sed -i '/sirena.db-shm/d' "data/backups/sirena.db.$stamp.complete"
 fi
 # Тот же контракт, что у настоящего install.sh: прежние dist и server/node_modules сохраняются
 # в data/update-runtime до разрушительной части npm ci/сборки и атомарно помечаются complete.
@@ -66,6 +78,7 @@ fi
 if [ -f data/demension.db ]; then mv data/demension.db data/velafall.db; fi
 echo "migrated by $PANEL_UPDATE_REF" > data/velafall.db
 if [ -f data/velafall.db-wal ]; then echo "migrated wal by $PANEL_UPDATE_REF" > data/velafall.db-wal; fi
+for suffix in "" "-wal" "-shm"; do echo "NEW_SIRENA$suffix" > "data/sirena.db$suffix"; done
 if [ -f "$STUB_DIR/install-fail" ]; then
   # npm ci и сборка могли уйти в офлайн уже после удаления прежних node_modules/dist.
   rm -rf server/dist client/dist server/node_modules
@@ -74,13 +87,14 @@ if [ -f "$STUB_DIR/install-fail" ]; then
   exit 1
 fi
 systemctl restart velafall.service
+if [ -f "$STUB_DIR/fail-health" ]; then touch "$STUB_DIR/unhealthy"; fi
 `;
 
 const STUBS: Record<string, string> = {
   systemctl: `#!/bin/bash
 echo "systemctl $*" >> "$STUB_DIR/calls.log"
 case "$1" in
-  stop) rm -f "$STUB_DIR/up" ;;
+  stop) rm -f "$STUB_DIR/up" "$STUB_DIR/unhealthy" ;;
   start|restart) touch "$STUB_DIR/up" ;;
   is-active) [ -f "$STUB_DIR/up" ] ;;
 esac
@@ -91,64 +105,49 @@ echo "npm $*" >> "$STUB_DIR/calls.log"
 `,
   curl: `#!/bin/bash
 echo "curl $*" >> "$STUB_DIR/calls.log"
-[ -f "$STUB_DIR/up" ]
+[ -f "$STUB_DIR/up" ] && [ ! -f "$STUB_DIR/unhealthy" ]
 `,
+  sleep: '#!/bin/bash\nexit 0\n',
 };
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.email=test@example.com', '-c', 'user.name=test', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf-8' }).trim();
 
-describe.skipIf(!BASH)('проверенный снимок БД в install.sh', () => {
-  it('восстанавливает все файлы БД одного запуска и отклоняет повреждённый снимок', () => {
+describe('изолированные снимки без запуска установщиков и служб', () => {
+  it.skipIf(!BASH)('проверяет rollback в install.sh, legacy updater, прерывание и пять комплектов', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'velafall-install-db-rollback-'));
     try {
-      const installSh = fs.readFileSync(path.resolve(__dirname, '../../install.sh'), 'utf-8');
-      const functionsStart = installSh.indexOf('write_db_backup_manifest()');
-      const functionsEnd = installSh.indexOf('restore_stopped_service()', functionsStart);
-      expect(functionsStart).toBeGreaterThanOrEqual(0);
-      expect(functionsEnd).toBeGreaterThan(functionsStart);
-      fs.writeFileSync(path.join(tmp, 'dbfuncs.sh'), installSh.slice(functionsStart, functionsEnd));
-      const harness = path.join(tmp, 'harness.sh');
-      fs.writeFileSync(harness, `#!/usr/bin/env bash
-set -euo pipefail
-TMP_ROOT="$1"
-INSTALL_DIR="$TMP_ROOT/panel"
-DATA_DIR="$INSTALL_DIR/data"
-mkdir -p "$INSTALL_DIR/data/backups"
-printf 'main-original' > "$INSTALL_DIR/data/velafall.db"
-printf 'wal-original' > "$INSTALL_DIR/data/velafall.db-wal"
-printf 'legacy-original' > "$INSTALL_DIR/data/demension.db"
-. "$TMP_ROOT/dbfuncs.sh"
-STAMP=20261216-010203
-for db in velafall.db demension.db; do
-  for suffix in "" "-wal" "-shm"; do
-    [ -f "$INSTALL_DIR/data/$db$suffix" ] || continue
-    cp -a "$INSTALL_DIR/data/$db$suffix" "$INSTALL_DIR/data/backups/$db$suffix.$STAMP"
-  done
-  write_db_backup_manifest "$INSTALL_DIR/data/backups" "$db" "$STAMP"
-done
-printf 'main-migrated' > "$INSTALL_DIR/data/velafall.db"
-printf 'wal-migrated' > "$INSTALL_DIR/data/velafall.db-wal"
-printf 'shm-migrated' > "$INSTALL_DIR/data/velafall.db-shm"
-printf 'legacy-migrated' > "$INSTALL_DIR/data/demension.db"
-restore_db_backups "$STAMP" velafall.db demension.db
-[ "$(cat "$INSTALL_DIR/data/velafall.db")" = main-original ]
-[ "$(cat "$INSTALL_DIR/data/velafall.db-wal")" = wal-original ]
-[ ! -e "$INSTALL_DIR/data/velafall.db-shm" ]
-[ "$(cat "$INSTALL_DIR/data/demension.db")" = legacy-original ]
-printf 'corrupt' >> "$INSTALL_DIR/data/backups/velafall.db.$STAMP"
-printf 'live-after-corrupt' > "$INSTALL_DIR/data/velafall.db"
-if restore_db_backups "$STAMP" velafall.db demension.db; then
-  echo 'повреждённый снимок принят' >&2
-  exit 1
-fi
-[ "$(cat "$INSTALL_DIR/data/velafall.db")" = live-after-corrupt ]
-`);
-      const r = spawnSync(BASH, [harness, slash(tmp)], { encoding: 'utf-8' });
-      expect(r.stderr + r.stdout).toBe('');
-      expect(r.status).toBe(0);
+      fs.writeFileSync(path.join(tmp, 'functions.sh'), dbFunctions + dbTrap);
+      const harness = path.join(__dirname, 'install/db-snapshot.sh');
+      const r = spawnSync(BASH, [slash(harness), slash(tmp)], { encoding: 'utf8', timeout: ROLLBACK_TIMEOUT_MS });
+      expect(r.status, r.stderr + r.stdout).toBe(0);
+      expect(r.stdout).toContain('DB SNAPSHOT OK');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, ROLLBACK_TIMEOUT_MS);
+
+  it.skipIf(!powershell)('проверяет rollback в install.ps1 и выбор попытки update-panel.ps1 [PowerShell]', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'velafall-ps-db-rollback-'));
+    try {
+      const body = part(installerPs, '# BEGIN DB SNAPSHOT', 'function Print-PendingCredentials')
+        + part(installerPs, 'function Restore-StoppedService', 'function Stop-PanelService')
+        + part(updaterPs, 'function Find-DbSnapshot(', "$oldRev = ''");
+      fs.writeFileSync(path.join(tmp, 'functions.ps1'), '\uFEFF' + body);
+      const harness = path.join(__dirname, 'install/db-snapshot.ps1');
+      const r = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', harness, tmp], {
+        encoding: 'utf8', timeout: ROLLBACK_TIMEOUT_MS,
+      });
+      expect(r.status, String(r.error ?? '') + r.stderr + r.stdout).toBe(0);
+      expect(r.stdout).toContain('DB SNAPSHOT OK');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, ROLLBACK_TIMEOUT_MS);
+
+  it('одинаковая проверка и восстановление в обоих сценариях каждой платформы', () => {
+    for (const [install, update] of [[installer, fs.readFileSync(script, 'utf8')], [installerPs, updaterPs]]) {
+      expect(part(install, '# BEGIN DB SNAPSHOT', '# END DB SNAPSHOT')).toEqual(part(update, '# BEGIN DB SNAPSHOT', '# END DB SNAPSHOT'));
     }
   });
 });
@@ -178,6 +177,8 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     }
     git(seed, 'push', '-q', origin, 'main', '--tags');
   });
+
+  afterAll(() => { if (root) fs.rmSync(root, { recursive: true, force: true }); });
 
   beforeEach(() => {
     const run = fs.mkdtempSync(path.join(root, 'run-'));
@@ -265,6 +266,78 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.log).toContain('БД восстановлена из проверенной резервной копии');
   }, ROLLBACK_TIMEOUT_MS);
 
+  it('возвращает обе настоящие SQLite с ещё не перенесёнными из WAL данными', () => {
+    const dir = path.join(installDir, 'data');
+    for (const name of ['velafall.db', 'sirena.db']) {
+      const source = path.join(stubDir, name);
+      const db = new DatabaseSync(source);
+      try {
+        db.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE evidence(value TEXT)');
+        db.prepare('INSERT INTO evidence VALUES (?)').run(name);
+        // Снимок остановленного процесса моделируем копией неактивной открытой БД до последнего close.
+        for (const suffix of ['', '-wal', '-shm']) fs.copyFileSync(source + suffix, path.join(dir, name + suffix));
+      } finally {
+        db.close();
+      }
+    }
+    fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
+    const r = update('v1.1.0');
+    expect(r.status.state, r.log).toBe('rolled_back');
+    for (const name of ['velafall.db', 'sirena.db']) {
+      const db = new DatabaseSync(path.join(dir, name));
+      try {
+        expect(db.prepare('PRAGMA quick_check').get()).toEqual({ quick_check: 'ok' });
+        expect(db.prepare('SELECT value FROM evidence').get()).toEqual({ value: name });
+      } finally {
+        db.close();
+      }
+    }
+  }, ROLLBACK_TIMEOUT_MS);
+
+  it('откладывает появившуюся только после миграции Sirena с WAL/SHM, в том числе при позднем сбое health', () => {
+    fs.writeFileSync(path.join(stubDir, 'fail-health'), '');
+    const r = update('v1.1.0');
+    expect(r.status.state, r.log).toBe('rolled_back');
+    expect(r.db).toBe('ORIGINAL\n');
+    const dir = path.join(installDir, 'data');
+    const quarantine = fs.readdirSync(dir).filter((s) => s.startsWith('db-quarantine-'));
+    expect(quarantine).toHaveLength(1);
+    for (const suffix of ['', '-wal', '-shm']) {
+      expect(fs.existsSync(path.join(dir, 'sirena.db' + suffix))).toBe(false);
+      expect(fs.readFileSync(path.join(dir, quarantine[0], 'live', 'sirena.db' + suffix), 'utf8')).toBe('NEW_SIRENA' + suffix + '\n');
+    }
+    expect(r.up).toBe(true);
+  }, ROLLBACK_TIMEOUT_MS);
+
+  it.each(['missing-set-marker', 'lost-sirena-manifest', 'corrupt-sirena-wal', 'lost-sirena-shm'])(
+    'не подменяет даже основную БД и не запускает службу поверх непроверенных данных при %s', (failure) => {
+      const dir = path.join(installDir, 'data');
+      for (const suffix of ['', '-wal', '-shm']) fs.writeFileSync(path.join(dir, 'sirena.db' + suffix), 'SIRENA' + suffix);
+      for (const flag of ['install-fail', 'stale-db-snapshot', failure]) fs.writeFileSync(path.join(stubDir, flag), '');
+      const r = update('v1.1.0');
+      expect(r.status.state, r.log).toBe('failed');
+      expect(r.up).toBe(false);
+      expect(r.db).toBe('migrated by v1.1.0\n');
+      for (const suffix of ['', '-wal', '-shm']) {
+        expect(fs.readFileSync(path.join(dir, 'sirena.db' + suffix), 'utf8')).toBe('NEW_SIRENA' + suffix + '\n');
+      }
+      expect(fs.existsSync(path.join(dir, '.db-restore-pending'))).toBe(false);
+      expect(r.calls).not.toContain('systemctl restart');
+    }, ROLLBACK_TIMEOUT_MS,
+  );
+
+  it('незавершённая замена блокирует повторное обновление без удаления карантина', () => {
+    const dir = path.join(installDir, 'data', '.db-restore-pending', 'live');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'sirena.db'), 'only copy');
+    const r = update('v1.1.0');
+    expect(r.status.state).toBe('failed');
+    expect(r.status.message).toContain('Предыдущий откат');
+    expect(r.calls).not.toContain('systemctl');
+    expect(r.head).toBe(rev['v1.0.0']);
+    expect(fs.readFileSync(path.join(dir, 'sirena.db'), 'utf8')).toBe('only copy');
+  }, ROLLBACK_TIMEOUT_MS);
+
   it('без снимка сборки откат пересобирает прежнюю версию; при сбое npm — состояние «не удалось», служба запускается', () => {
     fs.writeFileSync(path.join(stubDir, 'install-fail'), '');
     fs.writeFileSync(path.join(stubDir, 'no-runtime-backup'), '');
@@ -340,7 +413,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.db).toBe('migrated by v1.1.0\n'); // изменённая живая БД осталась на месте, а не заменена неполной копией
     expect(fs.existsSync(path.join(installDir, 'data', 'velafall.db'))).toBe(true);
     expect(r.log).toContain('Полная проверенная резервная копия БД');
-    expect(r.up).toBe(true);
+    expect(r.up).toBe(false);
   }, ROLLBACK_TIMEOUT_MS);
 
   it('снимок БД с повреждённым файлом не проходит проверку SHA-256 и не подменяет живую БД', () => {
@@ -365,7 +438,7 @@ describe.skipIf(!BASH)('скрипт обновления панели (update-p
     expect(r.status.state).toBe('rolled_back');
     expect(r.legacyDb).toBe('ORIGINAL\n');
     expect(fs.existsSync(path.join(installDir, 'data', 'velafall.db'))).toBe(false);
-    expect(r.log).toContain('БД восстановлена из проверенной резервной копии demension.db.');
+    expect(r.log).toContain('БД восстановлена из проверенной резервной копии databases.');
   }, ROLLBACK_TIMEOUT_MS);
 
   it('успешное обновление с версии, где БД называлась demension.db', () => {
@@ -395,10 +468,10 @@ describe('зеркальный Windows-контракт install.ps1/update-panel
       expect(text).toContain('dementia-db-backup-v1');
       expect(text).toContain('SHA256');
     }
-    expect(installPs1).toContain('Move-Item -LiteralPath $manifestTmp -Destination $manifest -Force');
+    expect(installPs1).toContain('($files + $manifests + $marker)');
     expect(installPs1).toContain('VELAFALL_UPDATE_MANAGED');
     expect(updatePs1).toContain('Restore-DbBackup');
-    expect(updatePs1).toContain('живая БД сохранена без замены');
+    expect(updatePs1).toContain('Служба оставлена остановленной');
   });
 
   it('содержит тот же complete-маркер снимка dist/server-node_modules и offline-откат без npm', () => {
@@ -415,24 +488,12 @@ describe('зеркальный Windows-контракт install.ps1/update-panel
   });
 
   it('ручной откат install.sh/install.ps1 восстанавливает БД из проверенного снимка текущего запуска', () => {
-    expect(installSh).toContain('DB_BACKUP_NAMES+=("$db_name")');
-    expect(installSh).toContain('restore_db_backups "$DB_BACKUP_STAMP" "${DB_BACKUP_NAMES[@]}"');
-    expect(installSh).toContain('Управляемое обновление откатывает update-panel.sh сам');
-    expect(installSh).toContain('Прежняя служба не запущена автоматически');
-    expect(installPs1).toContain('$script:DbBackupNames = $backupNames');
-    expect(installPs1).toContain('Restore-DbBackups $script:DbBackupStamp $script:DbBackupNames');
-    expect(installPs1).toContain('Управляемое обновление откатывает update-panel.ps1 сам');
-    expect(installPs1).toContain('Прежняя служба не запущена автоматически');
-  });
-
-  it('install.ps1 сохраняет velafall.db и demension.db одним набором, без выхода после первой БД', () => {
-    const start = installPs1.indexOf('$backupNames = @()');
-    const end = installPs1.indexOf('# Только теперь снимок считается снимком этого запуска', start);
-    expect(start).toBeGreaterThanOrEqual(0);
-    expect(end).toBeGreaterThan(start);
-    const backupLoop = installPs1.slice(start, end);
-    expect(backupLoop).toContain("foreach ($dbName in @('velafall.db', 'dementia.db', 'demension.db'))");
-    expect(backupLoop).toContain('$backupNames += $dbName');
-    expect(backupLoop).not.toMatch(/^\s*break\s*$/m);
+    expect(installSh).toContain('restore_db_backups "$DB_BACKUP_STAMP" "$DB_SNAPSHOT_ID"');
+    expect(installPs1).toContain('Restore-DbBackups $script:DbBackupStamp $script:DbSnapshotId');
+    for (const text of [installSh, installPs1]) {
+      expect(text).toContain('Прежняя служба не запущена автоматически');
+      expect(text).toContain('VELAFALL_DB_SNAPSHOT_ID');
+      expect(text).toContain('sirena.db');
+    }
   });
 });

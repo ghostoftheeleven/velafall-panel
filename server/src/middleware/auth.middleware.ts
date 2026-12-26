@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthService, type SessionUser } from '../services/auth.service.js';
 import { ApiKeyService, type ValidatedApiKey } from '../services/api-key.service.js';
+import { withEventActor } from '../services/event-context.js';
 
 export interface AuthenticatedRequest extends Request {
   user?: SessionUser;
@@ -96,7 +97,7 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     }
     req.apiKey = apiKey;
     req.user = { id: 0, username: `apikey:${apiKey.name}`, role: 'admin' };
-    return next();
+    return withEventActor(`apikey:${apiKey.id}`, req.ip, res, next);
   }
 
   const user = AuthService.validateSession(token);
@@ -126,5 +127,5 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
 
   req.user = user;
   AuthService.touchSession(token);
-  next();
+  withEventActor(`${user.role}:${user.username}`, req.ip, res, next);
 }

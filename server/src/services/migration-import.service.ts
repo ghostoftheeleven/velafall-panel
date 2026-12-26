@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dataDir, dbFile, sslDir } from '../config.js';
+import { assertSirenaStore, sirenaFile } from './sirena-store.js';
 import { panelEnv } from '../utils/env.js';
 import {
   ARCHIVE_FILES,
@@ -11,7 +12,7 @@ import {
   MigrationArchiveError,
   MigrationManifest,
   deriveMigrationKeys,
-  openArchive,
+  openArchiveStaged,
 } from '../utils/migration-archive.js';
 
 /**
@@ -38,11 +39,13 @@ function targetPath(name: ArchiveFileName): string {
 
 /** Файлы, которыми перенос владеет (БД со служебными файлами, ключ шифрования, сертификат) */
 function ownedPaths(): string[] {
-  return [dbFile, `${dbFile}-wal`, `${dbFile}-shm`, ...ARCHIVE_FILES.filter((n) => n !== ARCHIVE_DB_ENTRY).map(targetPath)];
+  return [dbFile, `${dbFile}-wal`, `${dbFile}-shm`, `${sirenaFile}-wal`, `${sirenaFile}-shm`, `${sirenaFile}-journal`,
+    ...ARCHIVE_FILES.filter((n) => n !== ARCHIVE_DB_ENTRY).map(targetPath)];
 }
 
 /** Есть ли в БД этой панели что терять: ноды, клиенты или пользователи; нечитаемая БД считается данными */
 function existingPanelHasData(): boolean {
+  if (fs.existsSync(sirenaFile)) return true;
   if (!fs.existsSync(dbFile)) return false;
   let existing: DatabaseSync | null = null;
   try {
@@ -60,13 +63,24 @@ function existingPanelHasData(): boolean {
   }
 }
 
-function writeFileAtomic(file: string, data: Buffer, mode: number): void {
+function writeFileAtomic(file: string, data: Buffer | { from: string }, mode: number): void {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.migrating.${process.pid}.${Date.now()}`;
   let fd: number | null = null;
   try {
-    fd = fs.openSync(tmp, 'w', mode);
-    fs.writeFileSync(fd, data);
+    fd = fs.openSync(tmp, 'wx', mode);
+    if (Buffer.isBuffer(data)) {
+      fs.writeFileSync(fd, data);
+    } else {
+      const input = fs.openSync(data.from, 'r');
+      try {
+        const buf = Buffer.alloc(1024 * 1024);
+        let bytes: number;
+        while ((bytes = fs.readSync(input, buf, 0, buf.length, null)) > 0) {
+          fs.writeFileSync(fd, buf.subarray(0, bytes));
+        }
+      } finally { fs.closeSync(input); }
+    }
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = null;
@@ -90,8 +104,15 @@ export async function importMigrationArchive(archive: Buffer, code: string, opti
 }
 
 export async function importPanelArchive(archive: Buffer, encKey: Buffer, options: ImportOptions = {}): Promise<ImportResult> {
-  const { manifest, files } = openArchive(archive, encKey);
+  fs.mkdirSync(dataDir, {recursive:true, mode:0o700});
+  const dir = fs.mkdtempSync(path.join(dataDir, '.import-'));
+  try {
+    const staged = openArchiveStaged(archive, encKey, path.join(dir, 'sirena.db'));
+    return await applyPanelArchive(staged, options);
+  } finally { fs.rmSync(dir, {recursive:true, force:true}); }
+}
 
+async function applyPanelArchive({ manifest, files, store: staged }: ReturnType<typeof openArchiveStaged>, options: ImportOptions) {
   const secretKey = files['secret.key']!.toString('utf8').trim();
   if (Buffer.from(secretKey, 'base64').length !== 32) throw new MigrationArchiveError('В архиве повреждён ключ шифрования');
   // Ключ из окружения приоритетнее файла: другой ключ не расшифровал бы SSH-доступы к нодам
@@ -106,16 +127,26 @@ export async function importPanelArchive(archive: Buffer, encKey: Buffer, option
   if (hadData && !options.replace) {
     throw new ExistingDataError('На этом сервере уже есть панель с данными: перенос заменит их (укажите --replace; копия будет сохранена)');
   }
+  if (staged) {
+    const store = new DatabaseSync(staged, { readOnly: true });
+    try { assertSirenaStore(store); } finally { store.close(); }
+  }
 
-  // Копия прежних данных: для пользователя (на диске) и для отката при ошибке (в памяти)
-  const previous = new Map<string, Buffer | null>();
-  for (const file of ownedPaths()) previous.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+  // Большие базы и журналы WAL копируем блоками, для отката используем ту же копию.
+  const previous = new Map<string, Buffer | { from: string } | null>();
   let backupDir: string | null = null;
   if (hadData) {
     backupDir = path.join(dataDir, 'backups', `${options.backupPrefix || 'pre-migration'}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
     fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
-    for (const [file, content] of previous) {
-      if (content) writeFileAtomic(path.join(backupDir, path.relative(dataDir, file).replace(/[\\/]/g, '__')), content, 0o600);
+  }
+  for (const file of ownedPaths()) {
+    if (!fs.existsSync(file)) previous.set(file, null);
+    else if (backupDir) {
+      const saved = path.join(backupDir, path.relative(dataDir, file).replace(/[\\/]/g, '__'));
+      writeFileAtomic(saved, {from: file}, 0o600);
+      previous.set(file, {from: saved});
+    } else {
+      previous.set(file, fs.readFileSync(file));
     }
   }
 
@@ -129,6 +160,7 @@ export async function importPanelArchive(archive: Buffer, encKey: Buffer, option
   try {
     for (const file of ownedPaths()) fs.rmSync(file, { force: true });
     writeFileAtomic(dbFile, files[ARCHIVE_DB_ENTRY]!, 0o600);
+    if (staged) fs.renameSync(staged, sirenaFile);
     writeFileAtomic(targetPath('secret.key'), Buffer.from(secretKey + '\n'), 0o600);
     for (const name of ['ssl/fullchain.pem', 'ssl/privkey.pem', 'ssl/acme-account.key'] as const) {
       const data = files[name];
@@ -144,6 +176,9 @@ export async function importPanelArchive(archive: Buffer, encKey: Buffer, option
         );
       }
       initDatabase();
+      const marked = db.prepare("SELECT 1 FROM settings WHERE key='plg_sirena_separate_database' AND value='1'").get();
+      if (marked && !staged) throw new MigrationArchiveError('В архиве отсутствует база событий Сирены');
+      if (!marked && staged) throw new MigrationArchiveError('База событий не связана с этой копией панели');
       db.exec("DELETE FROM sessions; DELETE FROM agent_invitations; DELETE FROM agent_jobs; DELETE FROM agent_controls; UPDATE hosts SET agent_updating=0; DELETE FROM settings WHERE key LIKE 'migration\\_%' ESCAPE '\\'");
 
       // Секреты должны расшифровываться ключом из архива — иначе панель потеряла бы SSH-доступы к нодам

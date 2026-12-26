@@ -11,6 +11,7 @@
     "start": "node dist/index.js",
     "reset-admin": "node dist/cli/reset-admin.js",
     "restore-backup": "node dist/cli/restore-backup.js",
+    "sirena-snapshot": "node dist/cli/sirena-snapshot.js",
     "test": "vitest run",
     "postinstall": "node ../scripts/prepare-extensions.mjs server"
   },
@@ -22,7 +23,7 @@
     "selfsigned": "^5.5.0",
     "ssh2": "^1.16.0",
     "ws": "^8.22.1",
-    "@velafall/plugin-extensions": "https://codeload.github.com/ghostoftheeleven/velafall-plugins/tar.gz/0c41011dd2c9c583756322160c20992d77924315"
+    "@velafall/plugin-extensions": "https://codeload.github.com/ghostoftheeleven/velafall-plugins/tar.gz/1c2747c22798771751ff00cce0b4a44260ccb9cf"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

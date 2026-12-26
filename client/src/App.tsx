@@ -425,6 +425,7 @@ export const App: React.FC = () => {
             <PluginWorkspaceView
               key={activePlugin.id}
               plugin={activePlugin}
+              role={user.role}
               activeSection={activePluginSection ?? defaultPluginSection(activePlugin, isGuest) ?? 'instances'}
               readOnly={isGuest}
               servers={servers}

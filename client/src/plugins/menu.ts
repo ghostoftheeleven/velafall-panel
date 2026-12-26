@@ -84,7 +84,15 @@ function runtimeMenu(plugin: Pick<CatalogPluginItem, 'menu'>): PluginMenuItem[] 
 
 type PluginMenuSource = Pick<CatalogPluginItem, 'id' | 'kind' | 'category' | 'menu'>;
 
-export function getPluginMenu(plugin: PluginMenuSource, readOnly = false): PluginMenuItem[] {
+// Keep the original section IDs routable. Sirena 2 exposes the map inside
+// the overview and provides local navigation for its infrastructure pages.
+export function pluginSectionParent(plugin: PluginMenuSource, section: string): string {
+  if (plugin.id !== 'sirena' || !plugin.menu?.some(m => m?.id === 'entities')) return section;
+  const parent = section === 'nodes' || section === 'ports' ? 'sources' : section === 'analytics' ? 'overview' : section;
+  return plugin.menu.some(m => m?.id === parent) && plugin.menu.some(m => m?.id === section) ? parent : section;
+}
+
+export function getPluginMenu(plugin: PluginMenuSource, readOnly = false, operator = false): PluginMenuItem[] {
   const declaredRuntimeMenu = plugin.kind === 'runtime' ? runtimeMenu(plugin) : [];
   const items = providerMenu(plugin.id)
     ?? (declaredRuntimeMenu.length > 0
@@ -94,7 +102,13 @@ export function getPluginMenu(plugin: PluginMenuSource, readOnly = false): Plugi
         : plugin.kind === 'runtime'
           ? [{ id: 'main' as const, label: 'Управление', icon: getPluginIcon(plugin), guestAllowed: true }]
           : []);
-  return readOnly ? items.filter((item) => item.guestAllowed) : items;
+  if (operator && plugin.id === 'sirena' && declaredRuntimeMenu.length) {
+    // Sirena v1 grants case access only. The v2 menu also contains the entity browser.
+    const allowed = declaredRuntimeMenu.some(({id}) => id === 'entities')
+      ? ['overview', 'alerts', 'events', 'entities'] : ['alerts', 'incidents'];
+    return items.filter(({id}) => allowed.includes(id));
+  }
+  return readOnly ? items.filter((item) => item.guestAllowed) : items.filter(({id}) => pluginSectionParent(plugin, id) === id);
 }
 
 export function defaultPluginSection(

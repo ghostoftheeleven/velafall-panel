@@ -1213,6 +1213,13 @@ const migrations: Array<() => void> = [
       END;
     `);
   },
+  // v57: structured provenance for security events, separate from the public event projection.
+  () => {
+    addColumn('events', 'audit_actor TEXT');
+    addColumn('events', 'audit_ip TEXT');
+    addColumn('events', 'audit_service TEXT');
+    addColumn('events', 'audit_port INTEGER');
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

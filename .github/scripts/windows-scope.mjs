@@ -9,6 +9,7 @@ const triggers = [
   /^(client|server)\/(package(-lock)?\.json|tsconfig[^/]*\.json|\.npmrc|vite\.config\.ts)$/,
   /^server\/(test\/install\/|src\/(cli|db)\/)/,
   /^server\/src\/(config|utils\/env|scripts\/update-panel)\./,
+  /^server\/src\/services\/(sirena-store|panel-archive)([.-]|$)/,
   /^server\/src\/(services|routes|middleware|utils)\/(([^/]*-)?backups?|restore|migration|secrets|version|update)([.-]|$)/,
 ];
 

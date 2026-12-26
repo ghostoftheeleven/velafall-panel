@@ -64,6 +64,7 @@ authRouter.post('/login', asyncHandler(async (req, res) => {
   }
 
   let result = await AuthService.loginWithTotpAsync(username, password, totp, recovery_code, req.ip, req.get('user-agent'));
+  const failedSecondFactor = result === 'invalid_code';
   if (result === 'invalid_code') {
     reauthLimiter.registerFailure(codeKey);
     result = null;
@@ -79,7 +80,8 @@ authRouter.post('/login', asyncHandler(async (req, res) => {
     loginUserLimiter.registerFailure(userKey);
     // Логин задаёт посторонний: JSON.stringify экранирует переводы строк и не даёт подделать записи журнала
     console.warn(`[AUTH] Неудачная попытка входа для ${JSON.stringify(username.slice(0, 64))} с ${ipKey}`);
-    EventService.log('warning', 'auth.login_failed', `Неудачный вход для ${username.slice(0, 64)} с ${ipKey}`);
+    EventService.log('warning', 'auth.login_failed', `Неудачный вход для ${username.slice(0, 64)} с ${ipKey}`,
+      undefined, { actor: `attempt:${username.slice(0, 64)}`, ip: ipKey, service: failedSecondFactor ? '2fa' : 'login' });
     return res.status(401).json({ error: 'Неверное имя пользователя или пароль' });
   }
 
@@ -90,12 +92,13 @@ authRouter.post('/login', asyncHandler(async (req, res) => {
   reauthLimiter.reset(codeKey);
   // Адрес гостя в доверенные не попадает: исключение из блокировки по логину — только для администратора
   if (ipKey !== 'unknown' && result.user.role === 'admin') AuthService.rememberLoginIp(ipKey);
+  const audit = { actor: `${result.user.role}:${result.user.username}`, ip: ipKey };
   if (result.user.role === 'guest') {
-    EventService.log('info', 'auth.guest_login', `Гость ${result.user.username} вошёл в панель с ${ipKey}`);
+    EventService.log('info', 'auth.guest_login', `Гость ${result.user.username} вошёл в панель с ${ipKey}`, undefined, audit);
   } else if (result.user.role === 'operator') {
-    EventService.log('info', 'auth.operator_login', `Оператор ${result.user.username} вошёл в панель с ${ipKey}`);
+    EventService.log('info', 'auth.operator_login', `Оператор ${result.user.username} вошёл в панель с ${ipKey}`, undefined, audit);
   } else {
-    EventService.log('info', 'auth.login', `Администратор ${result.user.username} вошёл в панель`, { kind: 'admin', id: result.user.id });
+    EventService.log('info', 'auth.login', `Администратор ${result.user.username} вошёл в панель`, { kind: 'admin', id: result.user.id }, audit);
   }
   res.json(result);
 }));
