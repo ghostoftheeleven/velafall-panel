@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/qrcode": "^1.5.5",
     "@types/ssh2": "^1.15.3",
     "@types/ws": "^8.5.13",
