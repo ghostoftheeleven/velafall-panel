@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { isMarkedAsUntransferable, Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { dataDir } from '../config.js';
 import { db, getSetting } from '../db/index.js';
@@ -12,7 +12,7 @@ import { PANEL_VERSION } from './version.service.js';
 import { sirenaFile } from './sirena-store.js';
 import { makeArchive, verifyArchive, type ArchiveTask } from './panel-archive.worker.js';
 
-function runTask<T>(task: ArchiveTask): Promise<T> {
+function runTask<T>(task: ArchiveTask, transferList: ArrayBuffer[] = []): Promise<T> {
   return new Promise((resolve, reject) => {
     let entry = new URL('./panel-archive.worker.js', import.meta.url);
     // A source checkout uses tsx. The distributed JS build has no loader dependency.
@@ -22,7 +22,7 @@ function runTask<T>(task: ArchiveTask): Promise<T> {
         '; register(); await import(' + JSON.stringify(url.href) + ');';
       entry = new URL('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
     }
-    const worker = new Worker(entry, {execArgv: [], workerData: {purpose: 'velafall:panel-archive', task}});
+    const worker = new Worker(entry, {execArgv: [], workerData: {purpose: 'velafall:panel-archive', task}, transferList});
     worker.once('message', resolve);
     worker.once('error', reject);
     worker.once('exit', () => reject(new Error('Прервано создание или проверка копии панели')));
@@ -49,10 +49,18 @@ export class PanelArchiveService {
     return verifyArchive(archive, recoveryKey, dataDir);
   }
 
-  static async verifyScheduled(archive: Buffer, key: Buffer) {
-    if (getSetting('plg_sirena_separate_database') !== '1') return this.verify(archive, key);
+  /** Takes ownership of the download. Use the returned buffer for the trial restore. */
+  static async verifyDownloaded(archive: Buffer, key: Buffer) {
+    if (getSetting('plg_sirena_separate_database') !== '1') return { ...this.verify(archive, key), archive };
     if (key.length !== 32) throw new Error('Ключ резервной копии должен содержать 32 байта');
-    return runTask<ReturnType<typeof verifyArchive>>({op: 'verify', archive, key, directory: dataDir});
+    // Never detach a slab or another buffer's view. Our storage providers
+    // normally allocate one dedicated backing store for a whole download.
+    const source = archive.buffer;
+    const owned = source instanceof ArrayBuffer && source.byteLength === archive.length && !isMarkedAsUntransferable(source)
+      ? source : new Uint8Array(archive).buffer;
+    const { info, bytes } = await runTask<{ info: ReturnType<typeof verifyArchive>; bytes: Uint8Array }>(
+      {op:'verify', archive:Buffer.from(owned), key, directory:dataDir}, [owned]);
+    return { ...info, archive: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
   }
 
   private static collectBase(): ArchiveContent {

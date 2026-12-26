@@ -84,7 +84,8 @@ if (parentPort && workerData?.purpose === 'velafall:panel-archive') {
       parentPort.postMessage(archive, [archive.buffer as ArrayBuffer]);
     } else {
       const bytes = task.archive;
-      parentPort.postMessage(verifyArchive(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), key, task.directory));
+      const info = verifyArchive(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), key, task.directory);
+      parentPort.postMessage({info, bytes}, [bytes.buffer as ArrayBuffer]);
     }
   } finally { key.fill(0); task.key.fill(0); }
 }

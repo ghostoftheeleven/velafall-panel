@@ -327,11 +327,11 @@ export class BackupService {
       const archive = await storage.download(latest.id);
       stage = 'integrity';
       const key = Buffer.from(this.recoveryKey(), 'base64');
-      const result = await PanelArchiveService.verifyScheduled(archive, key);
+      const result = await PanelArchiveService.verifyDownloaded(archive, key);
       operation.phase('restore');
       stage = 'restore';
       const start = Date.now();
-      await checkRestore(archive, key);
+      await checkRestore(result.archive, key);
       transaction(() => {
         record('success');
         setSetting(prefix + 'restore_check_ms', String(Math.max(1, Date.now() - start)));

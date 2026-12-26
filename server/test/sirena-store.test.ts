@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { markAsUntransferable } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -184,8 +185,20 @@ describe('Выделенная база Sirena',()=>{
       expect(fs.existsSync(sirenaFile)).toBe(true);
       sealed=PanelArchiveService.create(encKey);
       expect(PanelArchiveService.verify(sealed,encKey).dbVersion).toBeGreaterThanOrEqual(57);
-      const scheduled=await PanelArchiveService.createScheduled(encKey);
-      expect((await PanelArchiveService.verifyScheduled(scheduled,encKey)).dbVersion).toBeGreaterThanOrEqual(57);
+      const download=await PanelArchiveService.createScheduled(encKey);
+      const {archive:scheduled,dbVersion}=await PanelArchiveService.verifyDownloaded(download,encKey);
+      expect(dbVersion).toBeGreaterThanOrEqual(57);
+      expect(download.byteLength).toBe(0);
+      const shared=Buffer.concat([Buffer.from([8]),scheduled,Buffer.from([9])]);
+      const fromSlice=await PanelArchiveService.verifyDownloaded(shared.subarray(1,-1),encKey);
+      expect(fromSlice.archive.equals(scheduled)).toBe(true);
+      expect(shared[0]).toBe(8);
+      expect(shared.at(-1)).toBe(9);
+      const fixed=Buffer.alloc(scheduled.length);
+      scheduled.copy(fixed);
+      markAsUntransferable(fixed.buffer);
+      expect((await PanelArchiveService.verifyDownloaded(fixed,encKey)).archive.equals(scheduled)).toBe(true);
+      expect(fixed.equals(scheduled)).toBe(true);
       expect(openArchive(scheduled,encKey).files['sirena.db']!.equals(openArchive(sealed,encKey).files['sirena.db']!)).toBe(true);
       const frame=openArchive(scheduled,encKey);
       const stage=path.join(newDataDir(),'stage.db');
