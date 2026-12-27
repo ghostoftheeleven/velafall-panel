@@ -35,6 +35,7 @@ export interface PluginMenuItem {
   label: string;
   icon: LucideIcon;
   guestAllowed: boolean;
+  parent?: PluginSectionId;
 }
 
 const DOCKER_DEFAULT_MENU: PluginMenuItem[] = [
@@ -71,30 +72,28 @@ function iconFromString(name: string | undefined): LucideIcon {
 
 function runtimeMenu(plugin: Pick<CatalogPluginItem, 'menu'>): PluginMenuItem[] {
   if (!Array.isArray(plugin.menu)) return [];
-  return plugin.menu.slice(0, 12).flatMap((item) => {
+  return plugin.menu.slice(0, 16).flatMap((item) => {
     if (!item || typeof item.id !== 'string' || typeof item.label !== 'string' || !item.label.trim()) return [];
     return [{
       id: item.id,
       label: item.label.trim(),
       icon: iconFromString(item.icon),
       guestAllowed: item.guestAllowed === true,
+      ...(item.parent ? { parent: item.parent } : {}),
     }];
   });
 }
 
 type PluginMenuSource = Pick<CatalogPluginItem, 'id' | 'kind' | 'category' | 'menu'>;
 
-// Keep the original section IDs routable. Sirena 2 exposes the map inside
-// the overview and provides local navigation for its infrastructure pages.
-export function pluginSectionParent(plugin: PluginMenuSource, section: string): string {
-  if (plugin.id !== 'sirena' || !plugin.menu?.some(m => m?.id === 'entities')) return section;
-  const parent = ['nodes', 'ports', 'fail2ban'].includes(section) ? 'sources' : section === 'analytics' ? 'overview' : section;
-  return plugin.menu.some(m => m?.id === parent) && plugin.menu.some(m => m?.id === section) ? parent : section;
-}
+// До поддержки parent Сирена 2 уже показывала эти страницы внутри других разделов.
+const legacySirenaParents = new Map([
+  ['analytics', 'overview'], ['nodes', 'sources'], ['ports', 'sources'], ['fail2ban', 'sources'],
+]);
 
-export function getPluginMenu(plugin: PluginMenuSource, readOnly = false, operator = false): PluginMenuItem[] {
+export function pluginRoutes(plugin: PluginMenuSource, readOnly: boolean, operator: boolean): PluginMenuItem[] {
   const declaredRuntimeMenu = plugin.kind === 'runtime' ? runtimeMenu(plugin) : [];
-  const items = providerMenu(plugin.id)
+  let items: PluginMenuItem[] = providerMenu(plugin.id)
     ?? (declaredRuntimeMenu.length > 0
       ? declaredRuntimeMenu
       : plugin.kind === 'docker-service'
@@ -102,20 +101,37 @@ export function getPluginMenu(plugin: PluginMenuSource, readOnly = false, operat
         : plugin.kind === 'runtime'
           ? [{ id: 'main' as const, label: 'Управление', icon: getPluginIcon(plugin), guestAllowed: true }]
           : []);
+  const sirenaV2 = plugin.id === 'sirena' && declaredRuntimeMenu.some(({id}) => id === 'entities');
+  const legacy = sirenaV2 && !declaredRuntimeMenu.some(item => item.parent);
+  // Доступ проверяется для самого маршрута. Родитель не даёт прав на дочерние страницы.
+  if (readOnly) items = items.filter(item => item.guestAllowed);
   if (operator && plugin.id === 'sirena' && declaredRuntimeMenu.length) {
     // Sirena v1 grants case access only. The v2 menu also contains the entity browser.
-    const allowed = declaredRuntimeMenu.some(({id}) => id === 'entities')
+    const allowed = sirenaV2
       ? ['overview', 'alerts', 'events', 'entities'] : ['alerts', 'incidents'];
-    return items.filter(({id}) => allowed.includes(id));
+    items = items.filter(({id}) => allowed.includes(id));
   }
-  return readOnly ? items.filter((item) => item.guestAllowed) : items.filter(({id}) => pluginSectionParent(plugin, id) === id);
+  const roots = new Set(items.filter(item => !item.parent).map(item => item.id));
+  return items.map(({ parent, ...item }) => {
+    const root = legacy ? legacySirenaParents.get(item.id) : parent;
+    return root && roots.has(root) ? { ...item, parent: root } : item;
+  });
+}
+
+export function pluginSectionParent(plugin: PluginMenuSource, section: string, readOnly = false, operator = false): string {
+  return pluginRoutes(plugin, readOnly, operator).find(item => item.id === section)?.parent ?? section;
+}
+
+export function getPluginMenu(plugin: PluginMenuSource, readOnly = false, operator = false): PluginMenuItem[] {
+  return pluginRoutes(plugin, readOnly, operator).filter(item => !item.parent);
 }
 
 export function defaultPluginSection(
   plugin: PluginMenuSource,
   readOnly = false,
+  operator = false,
 ): PluginSectionId | null {
-  return getPluginMenu(plugin, readOnly)[0]?.id ?? null;
+  return getPluginMenu(plugin, readOnly, operator)[0]?.id ?? null;
 }
 
 export function getPluginIcon(plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'category'>): LucideIcon {

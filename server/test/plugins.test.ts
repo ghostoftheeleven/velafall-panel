@@ -113,7 +113,7 @@ describe('Система плагинов и сторонние репозито
     }
     expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.6.1', sdk_version: 5 });
     expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.4.0', sdk_version: 5 });
-    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '2.1.1', min_panel_version: '0.3.61', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
+    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '2.2.0', min_panel_version: '0.3.61', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
   });
 
   it('операции install/uninstall одного плагина сериализуются per-plugin mutex', async () => {
@@ -1267,7 +1267,15 @@ describe('Plugin SDK v4: TLS/Telegram/backup hooks/menu', () => {
   ctx.registerMenu([
     { id: 'Reports', label: '  Отчёты  ', icon: 'activity', guestAllowed: true },
     { id: 'bad id', label: 'Битый пункт' },
+    { id: 'detail', label: 'Детали', parent: ' Archive ' },
+    { id: 'nested', label: 'Второй уровень', parent: 'detail' },
+    { id: 'loop', label: 'Цикл', parent: 'loop' },
+    { id: 'missing', label: 'Без родителя', parent: 'unknown' },
+    ...Array.from({ length: 9 }, (_, i) => ({ id: 'item-' + i, label: 'Раздел' })),
+    { id: 'archive', label: 'Архив' },
+    { id: 'overflow', label: 'Сверх лимита' },
   ]);
+  ctx.registerMenu([{ id: 'more', label: 'Ещё' }, { id: 'again', label: 'Лишний пункт' }]);
 }
 `;
 
@@ -1311,12 +1319,15 @@ describe('Plugin SDK v4: TLS/Telegram/backup hooks/menu', () => {
       expect(sdk.status).toBe(200);
       expect(sdk.body).toEqual({ tls: true, telegram: true });
 
-      expect(PluginRuntime.getPluginMenu('sdk-v4-runtime')).toEqual([
-        { id: 'reports', label: 'Отчёты', icon: 'activity', guestAllowed: true },
-      ]);
+      const menu = PluginRuntime.getPluginMenu('sdk-v4-runtime');
+      expect(menu).toHaveLength(16);
+      expect(menu[0]).toEqual({ id: 'reports', label: 'Отчёты', icon: 'activity', guestAllowed: true });
+      expect(menu[1]).toEqual({ id: 'detail', label: 'Детали', icon: '', guestAllowed: false, parent: 'archive' });
+      expect(menu.filter(m => m.parent)).toEqual([menu[1]]);
+      expect(menu.slice(-2).map(m => m.id)).toEqual(['archive', 'more']);
       const catalog = await admin.api('/api/plugins');
       const item = catalog.body.catalog.find((p: { id: string }) => p.id === 'sdk-v4-runtime');
-      expect(item.menu).toEqual([{ id: 'reports', label: 'Отчёты', icon: 'activity', guestAllowed: true }]);
+      expect(item.menu).toEqual(menu);
 
       await expect(PluginRuntime.runBackupHooks()).resolves.toBeUndefined();
       expect(getSetting('sdk_v4_backup_second')).toBe('1');

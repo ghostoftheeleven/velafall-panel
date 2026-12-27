@@ -464,8 +464,9 @@ const ExternalPluginMount: React.FC<{
   onEditParams?: (server: Server) => void;
   onChanged: () => void;
   section: PluginSectionId;
+  sectionParent: PluginSectionId;
   onNavigateSection: (section: PluginSectionId) => void;
-}> = ({ plugin, role, servers, readOnly, onOpenServer, onInstallServer, onEditParams, onChanged, section, onNavigateSection }) => {
+}> = ({ plugin, role, servers, readOnly, onOpenServer, onInstallServer, onEditParams, onChanged, section, sectionParent, onNavigateSection }) => {
   const hostRef = React.useRef<HTMLDivElement>(null);
   const { toast, confirm, alert } = useFeedback();
   const [error, setError] = useState<string | null>(null);
@@ -527,6 +528,7 @@ const ExternalPluginMount: React.FC<{
           onEditParams: (server: Server) => onEditParamsRef.current?.(server),
           onChanged: () => onChangedRef.current(),
           section,
+          sectionParent,
           onNavigateSection: (nextSection: string) => onNavigateSectionRef.current(nextSection),
         });
         if (typeof cleanup === 'function') unmount = cleanup;
@@ -547,7 +549,7 @@ const ExternalPluginMount: React.FC<{
       }
       if (el) el.innerHTML = '';
     };
-  }, [plugin.id, plugin.installed_version, plugin.version, readOnly, role, section]);
+  }, [plugin.id, plugin.installed_version, plugin.version, readOnly, role, section, sectionParent]);
 
   return (
     <div className="space-y-3">
@@ -569,13 +571,14 @@ const ExternalPluginMount: React.FC<{
 export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) => {
   const { plugin, activeSection, readOnly = false, servers, bridges, subscribers,
     onSelectSection, onOpenCatalog, onOpenServer, onInstallServer, onEditParams, onChanged } = props;
-  const menu = getPluginMenu(plugin, readOnly, props.role === 'operator');
-  const parent = props.role === 'admin' ? pluginSectionParent(plugin, activeSection) : activeSection;
+  const operator = props.role === 'operator';
+  const menu = getPluginMenu(plugin, readOnly, operator);
+  const parent = pluginSectionParent(plugin, activeSection, readOnly, operator);
   const currentSection = menu.some((m) => m.id === parent) ? parent : (menu[0]?.id ?? 'instances');
   const hasExtension = !!extensionFor(plugin.id);
   const externalNodesSection = currentSection === 'nodes' && hasExtension;
   const customRuntimeWorkspace = plugin.kind === 'runtime' && !hasExtension;
-  const externalWorkspace = plugin.has_client_bundle &&
+  const externalWorkspace = menu.length > 0 && plugin.has_client_bundle &&
     (plugin.kind === 'docker-service' || currentSection === 'main' || externalNodesSection || customRuntimeWorkspace);
 
   const runtime = externalWorkspace ? (
@@ -589,6 +592,7 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) =
       onEditParams={onEditParams}
       onChanged={onChanged}
       section={parent === currentSection ? activeSection : currentSection}
+      sectionParent={currentSection}
       onNavigateSection={onSelectSection}
     />
   ) : null;

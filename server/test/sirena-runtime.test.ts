@@ -47,7 +47,12 @@ it('установленный бандл использует собствен�
   const {api} = createAdminApi(env, 'sirena-runtime');
   const menu = PluginRuntime.getPluginMenu('sirena');
   expect(menu.map(m => m.id)).toContain('entities');
-  if (current) expect(menu).toContainEqual(expect.objectContaining({id:'fail2ban',guestAllowed:false}));
+  if (current) {
+    expect(menu.filter(item => !item.parent).map(item => item.id)).toEqual(['overview', 'alerts', 'events', 'manage']);
+    expect(menu).toContainEqual(expect.objectContaining({id:'fail2ban',parent:'manage',guestAllowed:false}));
+    expect(menu).toContainEqual(expect.objectContaining({id:'entities',parent:'events',guestAllowed:false}));
+    expect(menu).toContainEqual(expect.objectContaining({id:'security',parent:'overview',guestAllowed:false}));
+  }
   const call = (route: string, body?: unknown, headers?: Record<string,string>) =>
     api('/api/p/sirena/' + route, body === undefined ? 'GET' : 'POST', body, headers);
   const state = await call('sources');

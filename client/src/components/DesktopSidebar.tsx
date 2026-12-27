@@ -64,6 +64,7 @@ export function DesktopSidebar({
     `dementia.sidebar.${user.id}:${user.role}`, user.role !== 'admin', value => typeof value === 'boolean',
   );
   const admin = user.role === 'admin' && !readOnly;
+  const operator = user.role === 'operator';
   const toggleLabel = compact ? 'Развернуть боковое меню' : 'Свернуть боковое меню';
   const Toggle = compact ? PanelLeftOpen : PanelLeftClose;
 
@@ -117,9 +118,9 @@ export function DesktopSidebar({
         {!compact && <div className="mb-1.5 px-2.5 text-xs font-medium text-faint">Плагины</div>}
         {plugins.map(plugin => {
           const active = activePluginId === plugin.id;
-          const menu = active && !compact ? getPluginMenu(plugin, readOnly) : [];
+          const menu = active && !compact ? getPluginMenu(plugin, readOnly, operator) : [];
           return <Fragment key={plugin.id}>
-            {link(getPluginIcon(plugin), plugin.name, active, () => selectPlugin?.(plugin.id, defaultPluginSection(plugin, readOnly)), { parent: menu.length > 1, plugin: plugin.id })}
+            {link(getPluginIcon(plugin), plugin.name, active, () => selectPlugin?.(plugin.id, defaultPluginSection(plugin, readOnly, operator)), { parent: menu.length > 1, plugin: plugin.id })}
             {menu.length > 1 && <div className={nested} aria-label={`Подменю плагина ${plugin.name}`}>
               {menu.map(({ id, icon: Icon, label }) => {
                 const count = pluginSectionCount(id, plugin.id, servers, subscriberCount, bridgeCount);

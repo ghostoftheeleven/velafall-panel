@@ -6,6 +6,12 @@ import { FeedbackProvider } from './ui/Feedback';
 import { PluginWorkspaceView } from './PluginWorkspaceView';
 import { api } from '../api';
 
+vi.mock('/plugin-assets/sirena/client.mjs?v=2.2.0', () => ({
+  mount: (el: HTMLElement, ctx: { section: string; sectionParent: string }) => {
+    el.textContent = [ctx.section, ctx.sectionParent].join('/');
+  },
+}));
+
 vi.mock('../api', () => ({
   api: {
     getNodeUpdates: vi.fn().mockResolvedValue({
@@ -189,6 +195,33 @@ describe('раздел нод AmneziaWG (внешний клиентский б�
 });
 
 describe('ExternalPluginMount', () => {
+  it.each([
+    ['admin', 'fail2ban', 'manage', 'fail2ban'],
+    ['operator', 'entities', 'events', 'entities'],
+    ['operator', 'security', 'overview', 'overview'],
+    ['operator', 'manage', 'overview', 'overview'],
+    ['admin', 'unknown', 'overview', 'overview'],
+  ] as const)('отражает родителя в меню и передаёт бандлу разрешённый маршрут (%s, %s)', async (role, requested, parent, section) => {
+    const plugin: CatalogPluginItem = {
+      ...awgPlugin, id: 'sirena', name: 'Сирена', kind: 'runtime', has_client_bundle: true, installed_version: '2.2.0',
+      menu: [
+        { id: 'overview', label: 'Сводка' },
+        { id: 'security', label: 'Отчёты', parent: 'overview' },
+        { id: 'events', label: 'Поиск' },
+        { id: 'entities', label: 'Объекты', parent: 'events' },
+        { id: 'manage', label: 'Управление' },
+        { id: 'fail2ban', label: 'Fail2ban', parent: 'manage' },
+      ],
+    };
+    renderWorkspace({ plugin, activeSection: requested, role });
+    const select = screen.getByRole('combobox', { name: 'Раздел плагина' });
+    expect(select).toHaveValue(parent);
+    expect(within(select).getAllByRole('option')).toHaveLength(role === 'admin' ? 3 : 2);
+    const label = plugin.menu!.find(m => m.id === parent)!.label;
+    expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-current', 'page');
+    expect(await screen.findByText(section + '/' + parent)).toBeVisible();
+  });
+
   it('не перемонтирует плагин при обновлении списка servers', async () => {
     const runtimePlugin: CatalogPluginItem = {
       ...awgPlugin,

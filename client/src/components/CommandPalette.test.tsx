@@ -63,7 +63,14 @@ function Harness({
       {open && (
         <CommandPalette
           servers={[server(1, { name: 'de-fra-01', country: 'de' }), server(2, { name: 'ru-msk-01', country: 'ru', monitor_status: 'offline' })]}
-          installedCatalogPlugins={[{ ...plugin, id: 'sirena', name: 'Сирена' }, plugin]}
+          installedCatalogPlugins={[{ ...plugin, id: 'sirena', name: 'Сирена', menu: [
+            { id: 'overview', label: 'Сводка' },
+            { id: 'security', label: 'Отчёты и аудит', parent: 'overview' },
+            { id: 'events', label: 'Поиск' },
+            { id: 'entities', label: 'Объекты', parent: 'events' },
+            { id: 'manage', label: 'Управление' },
+            { id: 'fail2ban', label: 'Fail2ban', parent: 'manage' },
+          ] }, plugin]}
           operator={operator}
           readOnly={readOnly}
           onClose={() => setOpen(false)}
@@ -111,6 +118,32 @@ describe('CommandPalette', () => {
     expect(onSelectPlugin).toHaveBeenCalledWith('amneziawg');
   });
 
+
+  it('находит вложенный экран только по запросу и открывает его собственный адрес', () => {
+    const onSelectPlugin = vi.fn();
+    render(<Harness onSelectPlugin={onSelectPlugin} />);
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    const input = screen.getByRole('combobox');
+    expect(screen.queryByText('Fail2ban')).toBeNull();
+    fireEvent.change(input, { target: { value: 'отчеты' } });
+    expect(screen.getByText('Отчёты и аудит')).toBeVisible();
+    fireEvent.change(input, { target: { value: 'FAIL2' } });
+    expect(screen.getByRole('option', { name: /Fail2ban Сирена → Управление/ })).toBeVisible();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelectPlugin).toHaveBeenCalledWith('sirena', 'fail2ban');
+  });
+
+  it('даёт оператору переход к объектам и скрывает административные страницы даже под сводкой', () => {
+    render(<Harness operator />);
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'отчёт' } });
+    expect(screen.queryByText('Отчёты и аудит')).toBeNull();
+    fireEvent.change(input, { target: { value: 'fail2ban' } });
+    expect(screen.queryByText('Fail2ban')).toBeNull();
+    fireEvent.change(input, { target: { value: 'объект' } });
+    expect(screen.getByRole('option', { name: /Объекты Сирена → Поиск/ })).toBeVisible();
+  });
 
   it('для оператора скрывает админские разделы и плагины, кроме Сирены', () => {
     render(<Harness operator />);

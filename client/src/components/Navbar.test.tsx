@@ -191,6 +191,25 @@ describe('Navbar: разделение ядра панели и меню пла�
   });
 
 
+  it('в развёрнутом меню оператора показывает родительский раздел поиска и скрывает управление', () => {
+    const sirena: CatalogPluginItem = {
+      ...awgPlugin, id: 'sirena', name: 'Сирена', kind: 'runtime',
+      menu: [
+        { id: 'overview', label: 'Сводка' },
+        { id: 'events', label: 'Поиск' },
+        { id: 'entities', label: 'Объекты', parent: 'events' },
+        { id: 'manage', label: 'Управление' },
+      ],
+    };
+    const props = navbarProps(false, [sirena], operator);
+    render(<Navbar {...props} activeTab="plugin" activePluginId="sirena" activePluginSection="entities" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Развернуть боковое меню' }));
+    const menu = within(screen.getByLabelText('Подменю плагина Сирена'));
+    expect(menu.getAllByRole('button').map(button => button.textContent)).toEqual(['Сводка', 'Поиск']);
+    expect(menu.getByRole('button', { name: 'Поиск' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('/ Поиск')).toBeInTheDocument();
+  });
+
   it('оператору видны только разрешённые разделы и Сирена, без добавления ноды и учётной записи', () => {
     const sirena = { ...awgPlugin, id: 'sirena', name: 'Сирена', kind: 'runtime' as const };
     setup(false, [awgPlugin, sirena], operator);

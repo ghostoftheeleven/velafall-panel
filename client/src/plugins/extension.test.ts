@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { Server } from '../types';
 import { bridgeProvider, configProvider, protocolUpdate, providerFor } from '../extensions/vpn/providers';
-import { getPluginMenu, pluginSectionCount, pluginSectionParent } from './menu';
+import { defaultPluginSection, getPluginMenu, pluginSectionCount, pluginSectionParent } from './menu';
 
 it('Сирена открывает оператору только доступные разделы текущей версии плагина', () => {
   const sections = ['overview','alerts','events','entities','rules','response','sources','security'];
@@ -19,6 +19,37 @@ it('Сирена открывает оператору только доступ
   expect(pluginSectionParent({...plugin, menu:menu.filter(m => m.id!=='entities')},'ports')).toBe('ports');
   expect(getPluginMenu(plugin, false, true).map(m => m.id)).toEqual(['overview','alerts','events','entities']);
   expect(getPluginMenu({...plugin, menu:menu.filter(m => m.id!=='entities')}, false, true).map(m => m.id)).toEqual(['alerts']);
+  expect(defaultPluginSection({...plugin, menu:menu.filter(m => m.id!=='entities')}, false, true)).toBe('alerts');
+});
+
+it('группирует маршруты Сирены после проверки прав на каждую страницу', () => {
+  const parents: Record<string, string> = {
+    entities: 'events', analytics: 'overview', security: 'overview',
+    rules: 'manage', response: 'manage', sources: 'manage', nodes: 'manage', ports: 'manage', fail2ban: 'manage',
+  };
+  const menu = ['overview', 'alerts', 'events', ...Object.keys(parents), 'manage']
+    .map(id => ({ id, label: id, parent: parents[id], guestAllowed: false }));
+  const plugin = { id: 'sirena', kind: 'runtime' as const, category: 'utility' as const, menu };
+  expect(getPluginMenu(plugin).map(m => m.id)).toEqual(['overview', 'alerts', 'events', 'manage']);
+  for (const [id, root] of Object.entries(parents)) expect(pluginSectionParent(plugin, id)).toBe(root);
+  expect(getPluginMenu(plugin, false, true).map(m => m.id)).toEqual(['overview', 'alerts', 'events']);
+  expect(pluginSectionParent(plugin, 'entities', false, true)).toBe('events');
+  expect(pluginSectionParent(plugin, 'security', false, true)).toBe('security');
+  expect(getPluginMenu(plugin, true)).toEqual([]);
+});
+
+it('группирует только под доступным корневым пунктом того же меню', () => {
+  const plugin = { id: 'storage', kind: 'runtime' as const, category: 'utility' as const, menu: [
+    { id: 'one', label: 'Дочерний', parent: 'root', guestAllowed: true },
+    { id: 'two', label: 'Второй уровень', parent: 'one' },
+    { id: 'loop', label: 'Цикл', parent: 'loop' },
+    { id: 'missing', label: 'Нет родителя', parent: 'none' },
+    { id: 'root', label: 'Корневой' },
+  ] };
+  expect(getPluginMenu(plugin).map(m => m.id)).toEqual(['two', 'loop', 'missing', 'root']);
+  expect(pluginSectionParent(plugin, 'one')).toBe('root');
+  expect(getPluginMenu(plugin, true).map(m => m.id)).toEqual(['one']);
+  expect(pluginSectionParent(plugin, 'one', true)).toBe('one');
 });
 
 const node = { status: 'online', host: 'node.test', awg_port: 443, remote_panel_id: null,

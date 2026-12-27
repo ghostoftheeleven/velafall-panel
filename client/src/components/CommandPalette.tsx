@@ -3,7 +3,7 @@ import { Puzzle, Search, X } from 'lucide-react';
 import type { CatalogPluginItem, Server } from '../types';
 import { CORE_TABS, GUEST_CORE_TABS, OPERATOR_CORE_TABS, type CoreTabId } from '../navigation';
 import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator } from '../serverHealth';
-import { getPluginIcon } from '../plugins/menu';
+import { getPluginIcon, pluginRoutes } from '../plugins/menu';
 import { countryName } from '../utils';
 import { ModalShell } from './ui/Modal';
 
@@ -28,6 +28,7 @@ type PaletteItem =
       title: string;
       subtitle: string;
       plugin: CatalogPluginItem;
+      section?: string;
     };
 
 interface CommandPaletteProps {
@@ -38,12 +39,12 @@ interface CommandPaletteProps {
   onClose: () => void;
   onSelectServer: (id: number) => void;
   onSelectTab: (tab: CoreTabId) => void;
-  onSelectPlugin: (pluginId: string) => void;
+  onSelectPlugin: (pluginId: string, section?: string) => void;
 }
 
-const normalize = (value: string) => value.trim().toLowerCase();
+const normalize = (value: string) => value.trim().toLowerCase().replaceAll('ё', 'е');
 const matches = (query: string, values: (string | null | undefined)[]) =>
-  !query || values.some((value) => value?.toLowerCase().includes(query));
+  !query || values.some((value) => value && normalize(value).includes(query));
 const optionId = (item: PaletteItem) => `command-palette-option-${item.key}`;
 const GROUP_LABEL: Record<PaletteItem['kind'], string> = {
   server: 'Серверы',
@@ -116,8 +117,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         tab: tab.id,
       }));
 
-    const pluginItems: PaletteItem[] = installedCatalogPlugins
-      .filter((plugin) => !operator || plugin.id === 'sirena')
+    const plugins = installedCatalogPlugins.filter((plugin) => !operator || plugin.id === 'sirena');
+    // Вложенные страницы можно открыть по имени, не заполняя ими начальный список.
+    const sections = q.length < 2 ? [] : plugins.flatMap((plugin) => {
+      const routes = pluginRoutes(plugin, readOnly, operator);
+      return routes.filter(route => route.parent && matches(q, [route.label])).map((route): PaletteItem => ({
+        kind: 'plugin',
+        key: `section-${plugin.id}-${route.id}`,
+        title: route.label,
+        subtitle: `${plugin.name} → ${routes.find(item => item.id === route.parent)?.label}`,
+        plugin,
+        section: route.id,
+      }));
+    }).slice(0, 8);
+    const pluginItems: PaletteItem[] = plugins
       .filter((plugin) => matches(q, [plugin.name, plugin.id, plugin.short_description]))
       .slice(0, 8)
       .map((plugin) => ({
@@ -128,7 +141,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         plugin,
       }));
 
-    return [...serverItems, ...tabItems, ...pluginItems];
+    return [...serverItems, ...tabItems, ...sections, ...pluginItems];
   }, [installedCatalogPlugins, query, readOnly, operator, servers]);
 
   const activeIndex = items.length === 0 ? 0 : Math.min(activeIndexState, items.length - 1);
@@ -143,6 +156,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onClose();
     if (item.kind === 'server') onSelectServer(item.server.id);
     else if (item.kind === 'tab') onSelectTab(item.tab);
+    else if (item.section) onSelectPlugin(item.plugin.id, item.section);
     else onSelectPlugin(item.plugin.id);
   };
 
@@ -213,6 +227,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     type="button"
                     id={optionId(item)}
                     role="option"
+                    aria-label={`${item.title} ${item.subtitle}`}
                     aria-selected={active}
                     onMouseEnter={() => setActiveIndexState(index)}
                     onClick={() => activate(item)}

@@ -241,7 +241,7 @@ export const App: React.FC = () => {
     const target = installedCatalogPlugins.find((p) => p.id === pluginId);
     if (isGuest && !target) return;
     setActivePluginId(pluginId);
-    setActivePluginSection(section ?? (target ? defaultPluginSection(target, isGuest) : null));
+    setActivePluginSection(section ?? (target ? defaultPluginSection(target, isGuest, isOperator) : null));
     setActiveTab('plugin');
   };
 
@@ -426,7 +426,7 @@ export const App: React.FC = () => {
               key={activePlugin.id}
               plugin={activePlugin}
               role={user.role}
-              activeSection={activePluginSection ?? defaultPluginSection(activePlugin, isGuest) ?? 'instances'}
+              activeSection={activePluginSection ?? defaultPluginSection(activePlugin, isGuest, isOperator) ?? 'instances'}
               readOnly={isGuest}
               servers={servers}
               bridges={bridges}
@@ -568,7 +568,7 @@ export const App: React.FC = () => {
             if (tab === 'plugins') setCatalogFocusPluginId(null);
             setActiveTab(tab);
           }}
-          onSelectPlugin={(pluginId) => openPlugin(pluginId)}
+          onSelectPlugin={openPlugin}
         />
       )}
 

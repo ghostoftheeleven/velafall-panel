@@ -103,9 +103,10 @@ export const Navbar: React.FC<NavbarProps> = ({
     ? visibleCatalogPlugins.find((p) => p.id === activePluginId) ?? null
     : null;
   const activePluginMenu = activePlugin ? getPluginMenu(activePlugin, readOnly, isOperator) : [];
-  const currentPluginSectionItem = activePlugin
-    ? activePluginMenu.find((m) => m.id === pluginSectionParent(activePlugin, activePluginSection ?? '')) ?? activePluginMenu[0] ?? null
+  const activeSectionParent = activePlugin
+    ? pluginSectionParent(activePlugin, activePluginSection ?? '', readOnly, isOperator)
     : null;
+  const currentPluginSectionItem = activePluginMenu.find(m => m.id === activeSectionParent) ?? activePluginMenu[0] ?? null;
 
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -260,7 +261,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     key={plugin.id}
                     data-guest-ok
                     onClick={() => {
-                      onSelectPlugin?.(plugin.id, defaultPluginSection(plugin, readOnly));
+                      onSelectPlugin?.(plugin.id, defaultPluginSection(plugin, readOnly, isOperator));
                       setMenuOpen(false);
                     }}
                     aria-current={isPluginActive ? 'page' : undefined}

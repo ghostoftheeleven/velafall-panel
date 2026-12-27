@@ -66,7 +66,10 @@ export interface PluginMenuItem {
   label: string;
   icon?: string;
   guestAllowed?: boolean;
+  parent?: string;
 }
+
+const MAX_PLUGIN_MENU_ITEMS = 16;
 
 export type DashboardWidgetTone = 'ok' | 'warn' | 'bad' | 'info';
 
@@ -246,7 +249,7 @@ interface LoadedPluginState {
   nodeBadges: NodeBadgesHandler[];
   protocolProviders: Map<string, ProtocolProvider>;
   backupHooks: BackupHookHandler[];
-  menu: Map<string, Required<PluginMenuItem>>;
+  menu: Map<string, PluginMenuItem>;
   dashboardWidgets: Map<string, DashboardWidgetDefinition>;
   declaredServices: Map<string, PluginRuntimeServiceDefinition>;
   healthChecks: PluginHealthCheck[];
@@ -270,18 +273,20 @@ function validProtocolProvider(provider: ProtocolProvider | null): provider is P
   return Boolean(provider && typeof provider.getDeployScript === 'function');
 }
 
-function normalizePluginMenuItems(items: PluginMenuItem[]): Required<PluginMenuItem>[] {
+function normalizePluginMenuItems(items: PluginMenuItem[]): PluginMenuItem[] {
   if (!Array.isArray(items)) return [];
-  const result = new Map<string, Required<PluginMenuItem>>();
-  for (const raw of items.slice(0, 12)) {
+  const result = new Map<string, PluginMenuItem>();
+  const validId = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+  for (const raw of items.slice(0, MAX_PLUGIN_MENU_ITEMS)) {
     if (!raw || typeof raw !== 'object') continue;
     const id = typeof raw.id === 'string' ? raw.id.trim().toLowerCase() : '';
+    const parent = typeof raw.parent === 'string' ? raw.parent.trim().toLowerCase() : '';
     const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 64) : '';
-    if (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(id) || !label) continue;
+    if (!validId.test(id) || !label) continue;
     const icon = typeof raw.icon === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/i.test(raw.icon.trim())
       ? raw.icon.trim().slice(0, 32)
       : '';
-    result.set(id, { id, label, icon, guestAllowed: raw.guestAllowed === true });
+    result.set(id, { id, label, icon, guestAllowed: raw.guestAllowed === true, ...(validId.test(parent) ? { parent } : {}) });
   }
   return [...result.values()];
 }
@@ -894,7 +899,7 @@ export class PluginRuntime {
     const nodeBadges: NodeBadgesHandler[] = [];
     const protocolProviders = new Map<string, ProtocolProvider>();
     const backupHooks: BackupHookHandler[] = [];
-    const menu = new Map<string, Required<PluginMenuItem>>();
+    const menu = new Map<string, PluginMenuItem>();
     const dashboardWidgets = new Map<string, DashboardWidgetDefinition>();
     const declaredServices = new Map<string, PluginRuntimeServiceDefinition>();
     const healthChecks: PluginHealthCheck[] = [];
@@ -958,7 +963,9 @@ export class PluginRuntime {
         if (typeof handler === 'function') backupHooks.push(handler);
       },
       registerMenu(items) {
-        for (const item of normalizePluginMenuItems(items)) menu.set(item.id, item);
+        for (const item of normalizePluginMenuItems(items)) {
+          if (menu.size < MAX_PLUGIN_MENU_ITEMS || menu.has(item.id)) menu.set(item.id, item);
+        }
       },
       getUsedPorts: (server) => new Set(getUsedPortsForServer(server, pluginId).map((item) => item.port)),
       registerNodeTeardown: (handler) => {
@@ -1277,7 +1284,12 @@ export class PluginRuntime {
   static getPluginMenu(pluginId: string): PluginMenuItem[] {
     const state = loaded.get(pluginId);
     if (!state) return [];
-    return [...state.menu.values()].map((item) => ({ ...item }));
+    // Корень можно объявить после дочернего маршрута, в том числе в другом registerMenu.
+    // При цикле, втором уровне или неизвестном родителе оставляем страницу самостоятельной.
+    return [...state.menu.values()].map(({ parent, ...item }) => {
+      const root = parent && state.menu.get(parent);
+      return root && !root.parent ? { ...item, parent: root.id } : item;
+    });
   }
 
   static async getDashboardWidgets(timeoutMs = DASHBOARD_WIDGET_TIMEOUT_MS): Promise<DashboardWidgetSummary[]> {

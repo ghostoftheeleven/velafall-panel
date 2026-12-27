@@ -125,6 +125,7 @@ export interface CatalogPluginMenuItem {
   label: string;
   icon?: string;
   guestAllowed?: boolean;
+  parent?: string;
 }
 
 export interface DockerInputSpec {
