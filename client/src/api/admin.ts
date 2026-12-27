@@ -29,7 +29,7 @@ import type {
   TelegramSettings,
   VersionInfo,
 } from '../types';
-import { API_BASE, clearToken, errorMessage, fetchWithAuth, json, READ_TIMEOUT_MS, request, setToken } from './client';
+import { API_BASE, errorMessage, fetchWithAuth, json, READ_TIMEOUT_MS, request, sessionWriter } from './client';
 
 async function downloadAuthorizedFile(path: string, filename: string, fallback: string): Promise<void> {
   const res = await fetchWithAuth(`${API_BASE}${path}`);
@@ -58,6 +58,7 @@ export const adminApi = {
 
   // Auth
   async login(username: string, password: string, totp?: string, recoveryCode?: string): Promise<{ token: string; user: AdminUser } | { totp_required: true }> {
+    const accept = sessionWriter('login');
     const res = await fetch(`${API_BASE}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -67,7 +68,7 @@ export const adminApi = {
     });
     if (!res.ok) throw new Error(await errorMessage(res, 'Ошибка входа'));
     const data = await res.json();
-    if (data.token) setToken(data.token);
+    if (data.token && !accept(data.token)) throw new Error('Вход уже изменился. Повторите попытку.');
     return data;
   },
 
@@ -76,28 +77,31 @@ export const adminApi = {
   },
 
   async logout(): Promise<void> {
+    const update = sessionWriter();
     await fetchWithAuth(`${API_BASE}/auth/logout`, { method: 'POST' }).catch(() => {});
-    clearToken();
+    update(null);
   },
 
   async changePassword(oldPassword: string, newPassword: string): Promise<void> {
+    const update = sessionWriter();
     const data = await request<{ token?: string }>(
       `${API_BASE}/auth/change-password`,
       { method: 'POST', ...json({ oldPassword, newPassword }) },
       'Ошибка смены пароля'
     );
     // Сервер завершает все сессии и выдаёт новый токен текущему пользователю
-    if (data.token) setToken(data.token);
+    if (data.token) update(data.token);
   },
 
   /** Смена логина администратора: сервер завершает остальные сессии и выдаёт новый токен */
   async changeUsername(password: string, newUsername: string): Promise<AdminUser> {
+    const update = sessionWriter();
     const data = await request<{ token?: string; user: AdminUser }>(
       `${API_BASE}/auth/change-username`,
       { method: 'POST', ...json({ password, newUsername }) },
       'Ошибка смены логина'
     );
-    if (data.token) setToken(data.token);
+    if (data.token) update(data.token);
     return data.user;
   },
 

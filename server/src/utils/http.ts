@@ -14,10 +14,10 @@ export function asyncHandler<T extends Request = Request>(
   fn: (req: T, res: ExpressResponse, next: NextFunction) => unknown
 ): RequestHandler {
   return (req, res, next) => {
-    // Закрытие сокета клиентом не завершает асинхронную запись.
+    // После закрытия сокета обработчик может ещё пользоваться БД.
     const handle = async () => fn(req as T, res, next);
     const read = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
-    void (read ? handle() : trackActivity(handle)).catch(next);
+    void trackActivity(handle, read ? 'shutdown' : 'write').catch(next);
   };
 }
 

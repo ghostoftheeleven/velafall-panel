@@ -17,12 +17,15 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
 import { agentFilePath, ensureAgentAssets } from '../src/services/agent-assets.js';
-import { createInvitation, conversionInstaller, sshUpgradeInstaller } from '../src/services/agents.service.js';
+import { changeInterval, createInvitation, issueInvitation, conversionInstaller, sshUpgradeInstaller } from '../src/services/agents.service.js';
+import { createWebSockets } from '../src/websockets.js';
 import { createTestApp } from './test-app.js';
 
 const agentBinaryName = 'linux-' + (process.arch === 'x64' ? 'amd64' : process.arch) as 'linux-amd64' | 'linux-arm64';
-const agent = agentFilePath(agentBinaryName);
-it.skipIf(process.platform !== 'linux' || !existsSync(agent))('реальный Go-агент регистрируется по TLS и подтверждает ревизию после следующего замера', async () => {
+const localBuild = process.env.VELAFALL_TEST_AGENT_BINARY;
+const agent = localBuild ? path.resolve(localBuild) : agentFilePath(agentBinaryName);
+it.skipIf(process.platform !== 'linux' || (!localBuild && !existsSync(agent)))('реальный Go-агент регистрируется по TLS и применяет новый интервал по сигналу WSS', async () => {
+  expect(existsSync(agent)).toBe(true);
   initDatabase();
   const dir = mkdtempSync(path.join(tmpdir(), 'velafall-agent-'));
   const cert = path.join(dir, 'cert.pem');
@@ -30,23 +33,34 @@ it.skipIf(process.platform !== 'linux' || !existsSync(agent))('реальный 
   execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
     '-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert], { stdio: 'ignore' });
   const server = createServer({cert: readFileSync(cert), key: readFileSync(key)}, createTestApp());
+  AgentJobs.init(resolveAgentTarget);
+  const sockets = createWebSockets();
+  server.on('upgrade', sockets.handleUpgrade);
   const env = { ...process.env, SSL_CERT_FILE: cert };
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
     const panelUrl = 'https://127.0.0.1:' + (server.address() as AddressInfo).port;
-    const { token } = await createInvitation({name: 'Linux', panelUrl});
+    // Для локальной сборки проверяем протокол без загрузки установщиков из релиза.
+    const { token } = localBuild ? issueInvitation('Linux') : await createInvitation({name: 'Linux', panelUrl});
     const enroll = spawn(agent, ['enroll','--panel',panelUrl,'--state-dir',dir], {env});
     enroll.stdin.end(token + '\n');
     expect((await once(enroll, 'exit'))[0]).toBe(0);
-    db.exec('UPDATE hosts SET interval_seconds=10,desired_revision=2');
+    db.exec('UPDATE hosts SET interval_seconds=60,desired_revision=2');
+    const hostId = Number(db.prepare("SELECT id FROM hosts WHERE name='Linux'").get()?.id);
     const run = spawn(agent, ['run', '--state-dir', dir], {env});
     try {
       await vi.waitFor(() => {
-        const row = db.prepare('SELECT applied_revision,metrics_json FROM hosts').get();
+        const row = db.prepare('SELECT applied_revision,metrics_json FROM hosts WHERE id=?').get(hostId);
         expect(row?.applied_revision).toBe(2);
         expect(JSON.parse(String(row?.metrics_json)).memoryTotalBytes).toBeGreaterThan(0);
+        expect(AgentJobs.connected(hostId)).toBe(true);
       }, { timeout: 16_000, interval: 200 });
+      // До планового опроса ещё минута. Ответ должен прийти по сигналу через боевой маршрут WSS.
+      changeInterval(hostId, 10);
+      await vi.waitFor(() => {
+        expect(db.prepare('SELECT applied_revision FROM hosts WHERE id=?').get(hostId)?.applied_revision).toBe(3);
+      }, { timeout: 10_000, interval: 200 });
       expect(db.prepare('SELECT id FROM servers').all()).toEqual([]);
     } finally {
       if (run.exitCode === null) {
@@ -56,11 +70,13 @@ it.skipIf(process.platform !== 'linux' || !existsSync(agent))('реальный 
       }
     }
   } finally {
+    AgentJobs.close();
+    sockets.close();
     server.close();
     server.closeAllConnections();
     rmSync(dir, {recursive:true, force:true});
   }
-}, 25_000);
+}, 40_000);
 
 // Только одноразовая Ubuntu VM в CI. Служба и пользователь исчезают вместе с VM.
 it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TEST_AGENT_SYSTEMD !== '1')(

@@ -1,6 +1,7 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import net from 'node:net';
-import { execFileSync } from 'node:child_process';
+import { execFile, type ExecFileException } from 'node:child_process';
+import { promisify } from 'node:util';
 
 /**
  * Тесты, которые запускают shell-скрипты каскада с Unix-окружением (PATH вида /usr/bin:/bin, /bin/bash), выполняются
@@ -27,6 +28,30 @@ import { createAdminApi } from './helpers/api.js';
 import { getServer, insertClient, insertServer, insertSubscriber } from './helpers/db.js';
 import { stubSsh, type SshCall } from './helpers/ssh-stub.js';
 import { startTestServer, type TestEnv } from './test-app.js';
+
+// Не блокируем общий цикл событий тестового HTTP-сервера и его клиента во время работы оболочки.
+const execute = promisify(execFile);
+const SHELL_TEST_MS = 30_000;
+
+// Установленные на хосте средства управления не участвуют в сценариях. Нужные подмены задаёт сам тест.
+function fixturePath(bin: string) {
+  for (const name of ['docker', 'iptables', 'ufw', 'firewall-cmd', 'systemctl', 'sysctl']) {
+    fs.writeFileSync(path.join(bin, name), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  }
+  return `${bin}:/usr/bin:/bin`;
+}
+
+/** Только числовой код завершения — результат сценария. Сбой запуска или сигнал прерывает тест. */
+async function shellResult(shell: 'sh' | 'bash', script: string, env: NodeJS.ProcessEnv) {
+  try {
+    const result = await execute(shell, ['-c', script], { env, encoding: 'utf8' });
+    return { code: 0, ...result };
+  } catch (error) {
+    const { code, stdout = '', stderr = '' } = error as ExecFileException;
+    if (typeof code !== 'number') throw error;
+    return { code, stdout, stderr };
+  }
+}
 
 /**
  * Мосты в странах пользователей: установка по SSH, правила пересылки из БД, решение «нужен мост» и подмена адреса в подписке.
@@ -182,33 +207,24 @@ describe('правила пересылки', () => {
     expect(() => buildBridgeRules([{ listen_port: 1, host: '2001:db8::1', awg_port: 2, stub_port: null }])).toThrow(/не поддерживается/);
   });
 
-  it.skipIf(!POSIX)('временный сбой DNS завершает скрипт до очистки действующих цепочек iptables' + POSIX_ONLY, () => {
+  it.skipIf(!POSIX)('временный сбой DNS завершает скрипт до очистки действующих цепочек iptables' + POSIX_ONLY, async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-rules-'));
     try {
       const bin = path.join(root, 'bin');
       fs.mkdirSync(bin);
       const log = path.join(root, 'iptables.log');
+      const PATH = fixturePath(bin);
       fs.writeFileSync(path.join(bin, 'getent'), '#!/bin/sh\nexit 2\n', { mode: 0o755 });
       fs.writeFileSync(path.join(bin, 'iptables'), '#!/bin/sh\necho "$*" >> "$IPTABLES_LOG"\n', { mode: 0o755 });
       const script = buildBridgeRules([{ listen_port: 51820, host: 'node.example.com', awg_port: 51820, stub_port: null }]);
-      let status = 0;
-      let stderr = '';
-      try {
-        execFileSync('sh', ['-c', script], {
-          env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, IPTABLES_LOG: log },
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-      } catch (err: any) {
-        status = err.status as number;
-        stderr = String(err.stderr);
-      }
-      expect(status).not.toBe(0);
+      const { code, stderr } = await shellResult('sh', script, { PATH, IPTABLES_LOG: log });
+      expect(code).not.toBe(0);
       expect(stderr).toContain('Не удалось определить IP-адрес ноды node.example.com');
       expect(fs.existsSync(log)).toBe(false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SHELL_TEST_MS);
 
   it('разбор проверки: число правил, переход первым в FORWARD, переход из PREROUTING', () => {
     expect(parseHealth('RULES 3\nFIRST -A FORWARD -j DEMENTIA-BRIDGE-FWD\nPRE 1\n')).toEqual({ rules: 3, forwardFirst: true, prerouting: true });
@@ -332,48 +348,44 @@ describe('каскад XHTTP', () => {
     expect((await api(endpoint, 'PUT', { port: 'auto' })).status).toBe(502);
   });
 
-  it.skipIf(!POSIX)('скрипт подбора на ноде пропускает слушающие порты (ss) и не доверяет пустому списку' + POSIX_ONLY, () => {
+  it.skipIf(!POSIX)('скрипт подбора на ноде пропускает слушающие порты (ss) и не доверяет пустому списку' + POSIX_ONLY, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-ss-'));
     try {
+      const PATH = fixturePath(dir);
       const run = (listing: string, ports: number[]) => {
         // ss вызывается с -Hlnt: подмена повторяет настоящий формат «State Recv-Q Send-Q Local Peer» без заголовка
         fs.writeFileSync(path.join(dir, 'ss'), `#!/bin/sh\ncat <<'EOF'\n${listing}\nEOF\n`, { mode: 0o755 });
-        try {
-          return { code: 0, out: execFileSync('sh', ['-c', cascadePortScript(ports)], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } }).toString() };
-        } catch (err: any) {
-          return { code: err.status as number, out: '' };
-        }
+        return shellResult('sh', cascadePortScript(ports), { PATH });
       };
       expect(cascadePortScript([8443])).toContain('ss -Hlnt');
       expect(cascadePortScript([8443])).not.toContain('ss -Hlntu');
       expect(cascadePortScript([8443])).toContain('cat tcp tcp6');
       expect(cascadePortScript([8443])).not.toContain('udp udp6');
       const listing = 'LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*\nLISTEN 0 128 *:22 *:*';
-      expect(run(listing, [8443, 2053, 2083]).out).toBe('---CASCADE_PORT 2053\n');
-      expect(run(listing, [8443]).code).toBe(3);
-      expect(run('LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*\nLISTEN 0 4096 0.0.0.0:2053 0.0.0.0:*', [8443, 2053]).code).toBe(4);
-      expect(run('', [8443]).code).toBe(5);
+      await expect(run(listing, [8443, 2053, 2083])).resolves.toMatchObject({ code: 0, stdout: '---CASCADE_PORT 2053\n' });
+      await expect(run(listing, [8443])).resolves.toMatchObject({ code: 3 });
+      await expect(run('LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*\nLISTEN 0 4096 0.0.0.0:2053 0.0.0.0:*', [8443, 2053])).resolves.toMatchObject({ code: 4 });
+      await expect(run('', [8443])).resolves.toMatchObject({ code: 5 });
       // TCP-порт, опубликованный Docker без userland-proxy (сокета нет) или занятый чужим DNAT, тоже считается занятым
       fs.writeFileSync(path.join(dir, 'docker'), "#!/bin/sh\necho '0.0.0.0:2053->2053/tcp, :::2053->2053/tcp'\n", { mode: 0o755 });
       fs.writeFileSync(path.join(dir, 'iptables'), "#!/bin/sh\necho '-A DOCKER ! -i docker0 -p tcp -m tcp --dport 2083 -j DNAT --to-destination 172.17.0.2:2083'\n", { mode: 0o755 });
-      expect(run('LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*', [8443, 2053, 2083, 2087]).out).toBe('---CASCADE_PORT 2087\n');
+      await expect(run('LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*', [8443, 2053, 2083, 2087])).resolves.toMatchObject({ code: 0, stdout: '---CASCADE_PORT 2087\n' });
       // UDP-пересылки Docker и чужие UDP DNAT каскаду не мешают
       fs.writeFileSync(path.join(dir, 'docker'), "#!/bin/sh\necho '0.0.0.0:2053->2053/udp, :::2053->2053/udp'\n", { mode: 0o755 });
       fs.writeFileSync(path.join(dir, 'iptables'), "#!/bin/sh\necho '-A DOCKER ! -i docker0 -p udp -m udp --dport 2083 -j DNAT --to-destination 172.17.0.2:2083'\n", { mode: 0o755 });
-      expect(run('LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*', [8443, 2053]).out).toBe('---CASCADE_PORT 2053\n');
+      await expect(run('LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*', [8443, 2053])).resolves.toMatchObject({ code: 0, stdout: '---CASCADE_PORT 2053\n' });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, SHELL_TEST_MS);
 
-  it.skipIf(!POSIX)('каскад снимает только собственные правила ufw и firewalld' + POSIX_ONLY, () => {
+  it.skipIf(!POSIX)('каскад снимает только собственные правила ufw и firewalld' + POSIX_ONLY, async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-fw-'));
     const name = 'dementia-cascade-node-1-2-abcd';
     const state = path.join(root, name);
-    const run = (script: string) => execFileSync('sh', ['-ec', script], {
-      cwd: root, env: { PATH: `${root}:/usr/bin:/bin` },
-    });
-    const open = cascadeFirewallScript(8443, name, root);
+    const PATH = fixturePath(root);
+    const run = (script: string) => execute('sh', ['-ec', script], { cwd: root, env: { PATH } });
+    const open = cascadeFirewallScript(8443, name, root, root);
     const close = cascadeFirewallRemoval(state);
     try {
       fs.writeFileSync(path.join(root, 'ufw'), `#!/bin/sh
@@ -384,12 +396,12 @@ case "$1" in
 esac`, { mode: 0o755 });
       const rules = path.join(root, 'rules');
       fs.writeFileSync(rules, '8443/tcp ALLOW Anywhere\n');
-      run(open);
+      await run(open);
       expect(fs.existsSync(path.join(state, 'ufw'))).toBe(false);
       fs.writeFileSync(rules, '443/tcp ALLOW Anywhere\n');
-      run(open);
+      await run(open);
       expect(fs.readFileSync(rules, 'utf8')).toContain(name);
-      run(close);
+      await run(close);
       expect(fs.readFileSync(rules, 'utf8')).toBe('443/tcp ALLOW Anywhere\n');
       fs.writeFileSync(path.join(root, 'inactive'), '');
       fs.writeFileSync(path.join(root, 'firewall-cmd'), `#!/bin/sh
@@ -405,23 +417,23 @@ esac`, { mode: 0o755 });
       const runtime = path.join(root, 'runtime');
       const permanent = path.join(root, 'permanent');
       fs.writeFileSync(runtime, '');
-      run(open);
-      run(open);
+      await run(open);
+      await run(open);
       expect(fs.existsSync(permanent)).toBe(true);
-      run(close);
+      await run(close);
       expect(fs.existsSync(permanent)).toBe(false);
       expect(fs.existsSync(runtime)).toBe(true);
       fs.unlinkSync(runtime);
-      run(open);
-      run(close);
+      await run(open);
+      await run(close);
       expect(fs.existsSync(runtime)).toBe(false);
       expect(fs.existsSync(permanent)).toBe(false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SHELL_TEST_MS);
 
-  it.skipIf(!POSIX)('голый iptables: правило ACCEPT ставится только при ограничивающем INPUT, переживает перезагрузку и снимается с каскадом' + POSIX_ONLY, () => {
+  it.skipIf(!POSIX)('голый iptables: правило ACCEPT ставится только при ограничивающем INPUT, переживает перезагрузку и снимается с каскадом' + POSIX_ONLY, async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cascade-fw-'));
     try {
       const bin = path.join(root, 'bin');
@@ -430,6 +442,7 @@ esac`, { mode: 0o755 });
       const units = path.join(root, 'units');
       fs.mkdirSync(bin);
       fs.mkdirSync(units);
+      const PATH = fixturePath(bin);
       const fake = (name: string, body: string) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
       // Подмена iptables: -S INPUT печатает политику, -C/-I/-D работают с файлом-состоянием
       fake('iptables', `S=${state}; touch $S
@@ -441,33 +454,33 @@ case "$1" in
 esac`);
       fake('systemctl', `echo "$*" >> ${root}/systemctl.log`);
       const name = 'dementia-cascade-node-1-2-abcd';
-      const env = (policy: string) => ({ PATH: `${bin}:/usr/bin:/bin`, POLICY: policy });
-      const run = (script: string, policy = '-P INPUT DROP') => execFileSync('sh', ['-c', script], { env: env(policy) });
+      const run = (script: string, policy = '-P INPUT DROP') =>
+        execute('sh', ['-c', script], { env: { PATH, POLICY: policy } });
       const rules = () => (fs.existsSync(state) ? fs.readFileSync(state, 'utf8').split('\n').filter(Boolean) : []);
 
-      run(cascadeFirewallScript(8443, name, dir, units), '-P INPUT ACCEPT');
+      await run(cascadeFirewallScript(8443, name, dir, units), '-P INPUT ACCEPT');
       expect(rules()).toEqual([]); // INPUT ничего не режет — ничего не меняем
       expect(fs.existsSync(path.join(dir, name))).toBe(false);
 
-      run(cascadeFirewallScript(8443, name, dir, units));
-      run(cascadeFirewallScript(8443, name, dir, units)); // повтор не дублирует правило
+      await run(cascadeFirewallScript(8443, name, dir, units));
+      await run(cascadeFirewallScript(8443, name, dir, units)); // повтор не дублирует правило
       expect(rules()).toEqual(['-p tcp --dport 8443 -m comment --comment dementia-cascade -j ACCEPT']);
       expect(fs.readFileSync(path.join(dir, name, 'port'), 'utf8').trim()).toBe('8443');
       expect(fs.readFileSync(path.join(units, 'velafall-cascade-ports.service'), 'utf8')).toContain(`ExecStart=/bin/sh ${dir}/open-ports.sh`);
       expect(fs.readFileSync(path.join(root, 'systemctl.log'), 'utf8')).toContain('enable velafall-cascade-ports.service');
 
       fs.writeFileSync(state, ''); // «перезагрузка»: правила потеряны, служба применяет сохранённые порты
-      run(`sh ${dir}/open-ports.sh`);
+      await run(`sh ${dir}/open-ports.sh`);
       expect(rules()).toHaveLength(1);
 
       // Снятие каскада (фрагмент removeCascadeContainer) убирает правило и файл порта
-      run(cascadeFirewallRemoval(path.join(dir, name)));
+      await run(cascadeFirewallRemoval(path.join(dir, name)));
       expect(rules()).toEqual([]);
       expect(fs.existsSync(path.join(dir, name, 'port'))).toBe(false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SHELL_TEST_MS);
 
   it('включение каскада вызывает открытие порта с именем контейнера ноды', async () => {
     const ssh = nodeSsh([]);
@@ -604,6 +617,7 @@ esac`);
       const prelude = `
         set -euo pipefail
         log=$(mktemp)
+        trap 'rm -f "$log"' EXIT
         command() { if [ "$1" = -v ]; then case "$2" in apt-get|ip|conntrack) return 0 ;; docker) [ -n "\${HAVE_DOCKER:-}" ] ;; *) type "$2" >/dev/null 2>&1 ;; esac; else builtin command "$@"; fi; }
         ip() { return 0; }
         conntrack() { return 0; }
@@ -614,25 +628,20 @@ esac`);
         systemctl() { return 0; }
         apt-get() { echo "apt-get $*" >> "$log"; case "$*" in *docker.io*) ${distroInstallWorks ? 'HAVE_DOCKER=1; docker() { return 0; }' : 'return 100'} ;; esac; }
       `;
-      try {
-        const out = execFileSync('bash', ['-c', `${prelude}\n${functions}\ninstall_cascade_dependencies; echo OK; cat "$log"`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-        return { code: 0, out, err: '' };
-      } catch (err: any) {
-        return { code: err.status as number, out: String(err.stdout), err: String(err.stderr) };
-      }
+      return shellResult('bash', `${prelude}\n${functions}\ninstall_cascade_dependencies; echo OK; cat "$log"`, { PATH: '/usr/bin:/bin' });
     };
 
-    it('если download.docker.com недоступен, ставит docker.io из репозитория дистрибутива', () => {
-      const result = run(true);
+    it('если download.docker.com недоступен, ставит docker.io из репозитория дистрибутива', async () => {
+      const result = await run(true);
       expect(result.code).toBe(0);
-      expect(result.out).toContain('apt-get install -y docker.io');
-    });
+      expect(result.stdout).toContain('apt-get install -y docker.io');
+    }, SHELL_TEST_MS);
 
-    it('если не получилось ни то, ни другое, завершается с понятной причиной', () => {
-      const result = run(false);
+    it('если не получилось ни то, ни другое, завершается с понятной причиной', async () => {
+      const result = await run(false);
       expect(result.code).not.toBe(0);
-      expect(result.err).toContain('[каскад] Не удалось установить Docker');
-    });
+      expect(result.stderr).toContain('[каскад] Не удалось установить Docker');
+    }, SHELL_TEST_MS);
   });
 
   it('API каскада передаёт сайт маскировки из запроса; неверное имя — 400 без обращения к серверам', async () => {

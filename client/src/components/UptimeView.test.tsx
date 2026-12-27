@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { UptimeMaintenanceStatus } from './UptimeMaintenanceStatus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UptimeView } from './UptimeView';
+import { useUptime } from './uptime/useUptime';
 import { api } from '../api';
 import type { StatusAnnouncement, UptimeMonitor, UptimeSettings } from '../types';
 import { FeedbackContext } from './ui/feedback-context';
@@ -148,6 +149,137 @@ describe('UptimeView', () => {
     const callsBeforeUnmount = vi.mocked(api.getUptime).mock.calls.length;
     unmount();
     expect(vi.mocked(api.getUptime).mock.calls.length).toBe(callsBeforeUnmount);
+  });
+
+  it('при смене типа проверки сохраняет привязку и отправляет только параметры редактирования', async () => {
+    const monitor = sampleMonitor({ notify_telegram: 0, enabled: 0, check_ssl: 0, keyword: 'ok', server_id: 7 });
+    vi.mocked(api.getUptime).mockResolvedValue(sampleData([monitor]));
+    vi.mocked(api.updateUptimeMonitor).mockResolvedValue({ ...monitor, type: 'tcp', target: 'host.test', port: 443 });
+    render(<UptimeView servers={[]} />);
+    fireEvent.click(await screen.findByTitle('Редактировать'));
+    const form = within(screen.getByRole('dialog', { name: 'Редактировать проверку' }));
+    expect(form.getByLabelText('Уведомлять в Telegram')).not.toBeChecked();
+    expect(form.getByLabelText('Проверять срок SSL')).not.toBeChecked();
+    fireEvent.change(form.getByLabelText('Тип проверки'), { target: { value: 'tcp' } });
+    fireEvent.change(form.getByLabelText('Хост или IP'), { target: { value: 'host.test' } });
+    fireEvent.change(form.getByLabelText('Группа на статус-странице'), { target: { value: '   ' } });
+    expect(form.getByLabelText('Порт')).toHaveValue(443);
+    fireEvent.click(form.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.updateUptimeMonitor).toHaveBeenCalledWith(1, {
+      name: monitor.name, component_group: null, type: 'tcp', target: 'host.test', port: 443,
+      interval_sec: 60, timeout_ms: 10000, expected_status: 200, keyword: null,
+      check_ssl: false, server_id: 7, notify_telegram: false, enabled: false,
+    });
+    expect(api.createUptimeMonitor).not.toHaveBeenCalled();
+    expect(api.checkUptimeMonitor).not.toHaveBeenCalled();
+  });
+
+  it('применяет сохранённые настройки к первому снимку, не теряя прежние проверки', async () => {
+    let finish!: () => void;
+    vi.mocked(api.getUptime).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(sampleData());
+    }));
+    const { result } = renderHook(useUptime);
+    await waitFor(() => expect(api.getUptime).toHaveBeenCalledOnce());
+    const settings = { status_page_enabled: true, status_page_title: 'Доступность API' };
+    act(() => result.current.setSettings(settings));
+    await act(async () => finish());
+    expect(result.current.settings).toEqual(settings);
+    expect(result.current.monitors.map(m => m.id)).toEqual([1]);
+  });
+
+  it('объединяет создание и первую проверку с запоздалым снимком других мониторов', async () => {
+    let finish!: () => void;
+    vi.mocked(api.getUptime).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(sampleData([sampleMonitor()], { status_page_enabled: true }));
+    }));
+    const created = sampleMonitor({ id: 2, name: 'API' });
+    const checked = { ...created, last_latency_ms: 21 };
+    vi.mocked(api.checkUptimeMonitor).mockResolvedValueOnce(checked);
+    const { result } = renderHook(useUptime);
+    await waitFor(() => expect(api.getUptime).toHaveBeenCalledOnce());
+    await act(async () => result.current.add(created));
+    await act(async () => finish());
+    expect(result.current.monitors).toEqual([sampleMonitor(), checked]);
+    expect(result.current.settings.status_page_enabled).toBe(true);
+    expect(api.checkUptimeMonitor).toHaveBeenCalledOnce();
+  });
+
+  it('обновляет совпавший id, если опрос уже увидел новый монитор, и не возвращает удалённый', async () => {
+    const created = sampleMonitor({ id: 2, name: 'API' });
+    vi.mocked(api.getUptime).mockResolvedValueOnce(sampleData())
+      .mockResolvedValueOnce(sampleData([sampleMonitor(), { ...created, name: 'Предыдущая версия' }]));
+    let finish!: () => void;
+    vi.mocked(api.checkUptimeMonitor).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(created);
+    }));
+    const { result } = renderHook(useUptime);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() => result.current.reload());
+    act(() => result.current.add(created));
+    expect(result.current.monitors).toEqual([sampleMonitor(), created]);
+    act(() => result.current.remove(2));
+    await act(async () => finish());
+    expect(result.current.monitors).toEqual([sampleMonitor()]);
+  });
+
+  it('возобновляет опрос после сетевой ошибки и не переносит старые изменения в новый снимок', async () => {
+    vi.useFakeTimers();
+    const toast = vi.fn();
+    vi.mocked(api.getUptime).mockRejectedValueOnce(new Error('Нет связи')).mockResolvedValueOnce(sampleData());
+    const { result } = renderHook(useUptime, { wrapper: ({ children }) =>
+      <FeedbackContext.Provider value={{ toast, confirm: vi.fn(), alert: vi.fn() }}>{children}</FeedbackContext.Provider>,
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(toast).toHaveBeenCalledWith('Нет связи', 'error');
+    act(() => result.current.setSettings({ status_page_enabled: true, status_page_title: 'API' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(api.getUptime).toHaveBeenCalledTimes(2);
+    expect(result.current.monitors).toEqual([sampleMonitor()]);
+    expect(result.current.settings.status_page_enabled).toBe(false);
+  });
+
+  it('не применяет устаревший опрос поверх изменения и снимает таймер после закрытия', async () => {
+    vi.useFakeTimers();
+    let finish!: () => void;
+    vi.mocked(api.getUptime)
+      .mockResolvedValueOnce(sampleData())
+      .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(sampleData()); }))
+      .mockResolvedValue(sampleData([sampleMonitor({ enabled: 0 })]));
+    vi.mocked(api.updateUptimeMonitor).mockResolvedValue(sampleMonitor({ enabled: 0 }));
+    const { unmount } = render(<UptimeView servers={[]} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(api.getUptime).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(api.getUptime).toHaveBeenCalledTimes(2);
+    await act(async () => { fireEvent.click(screen.getByTitle('Поставить на паузу')); });
+    expect(screen.getByTitle('Возобновить')).toBeVisible();
+    await act(async () => { finish(); });
+    expect(screen.getByTitle('Возобновить')).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(api.getUptime).toHaveBeenCalledTimes(3);
+    unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(api.getUptime).toHaveBeenCalledTimes(3);
+  });
+
+  it('показывает занятость отдельно для каждой параллельной проверки', async () => {
+    vi.mocked(api.getUptime).mockResolvedValue(sampleData([sampleMonitor(), sampleMonitor({ id: 2, name: 'API' })]));
+    let finish!: () => void;
+    vi.mocked(api.checkUptimeMonitor)
+      .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(sampleMonitor({ last_latency_ms: 30 })); }))
+      .mockResolvedValueOnce(sampleMonitor({ id: 2, name: 'API', last_latency_ms: 21 }));
+    render(<UptimeView servers={[]} />);
+    const [first, second] = await screen.findAllByTitle('Проверить сейчас');
+    fireEvent.click(first);
+    fireEvent.click(second);
+    expect(await screen.findByText('21 мс')).toBeVisible();
+    expect(first).toBeDisabled();
+    expect(second).toBeEnabled();
+    await act(async () => { finish(); });
+    expect(first).toBeEnabled();
+    expect(screen.getByText('30 мс')).toBeVisible();
   });
 
   it('показывает ссылки на визуальную страницу, RSS и JSON при включённом публичном статусе', async () => {

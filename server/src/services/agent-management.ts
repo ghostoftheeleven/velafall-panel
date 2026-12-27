@@ -1,3 +1,4 @@
+import { activePlugins } from '../plugins/installed.js';
 import { db } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
 import { HttpError } from '../utils/http.js';
@@ -20,8 +21,20 @@ interface AgentService {
   name: string;
 }
 
+function dockerTargets(hostId: number, serverId?: number) {
+  const rows = db.prepare(`
+    SELECT spi.server_id, spi.plugin_id, spi.container_name
+    FROM server_plugin_instances spi
+    JOIN servers s ON s.id = spi.server_id
+    WHERE s.host_id = ? AND s.remote_panel_id IS NULL AND (? IS NULL OR s.id = ?)
+      AND NOT (spi.plugin_id IN ('privatebin', 'librespeed') AND spi.status = 'error' AND spi.published_port IS NULL)
+  `).all(hostId, serverId ?? null, serverId ?? null);
+  // В БД один экземпляр на пару (server_id, plugin_id). Карта живёт только до конца чтения инвентаря.
+  return new Map(rows.map(row => [`${row.server_id}:${row.plugin_id}`, row.container_name]));
+}
+
 // Never infer a target from the request, an IP address, or a fresh catalog entry.
-export function agentInventory(hostId: number, serverId?: number) {
+export function agentInventory(hostId: number, serverId?: number, installed = activePlugins()) {
   const plugins: { pluginId: string; name: string }[] = [];
   const services: AgentService[] = [];
   const host = db.prepare('SELECT approved_services FROM hosts WHERE id=? AND management_enabled=1 AND revoked_at IS NULL').get(hostId);
@@ -31,28 +44,24 @@ export function agentInventory(hostId: number, serverId?: number) {
   if (serverId === 0) serverId = undefined;
   const servers = db.prepare(`SELECT * FROM servers WHERE host_id=? AND remote_panel_id IS NULL
     AND (? IS NULL OR id=?) ORDER BY id`).all(hostId, serverId ?? null, serverId ?? null) as unknown as ServerRow[];
-  const installed = db.prepare('SELECT id,version,manifest_json FROM installed_plugins WHERE enabled=1 ORDER BY id')
-    .all() as { id: string; version: string; manifest_json: string }[];
-  for (const plugin of installed) {
-    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(plugin.id)) continue;
-    let manifest;
-    try { manifest = JSON.parse(plugin.manifest_json); } catch { continue; }
-    if (!manifest || manifest.id !== plugin.id || manifest.version !== plugin.version) continue;
-    const name = typeof manifest.name === 'string' ? manifest.name : plugin.id;
-    plugins.push({ pluginId: plugin.id, name });
+  let containers: ReturnType<typeof dockerTargets> | undefined;
+  for (const { manifest } of installed.values()) {
+    const { id: pluginId, version } = manifest;
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(pluginId)) continue;
+    const name = typeof manifest.name === 'string' ? manifest.name : pluginId;
+    plugins.push({ pluginId, name });
+    if (manifest.kind === 'docker-service' && servers.length) containers ??= dockerTargets(hostId, serverId);
     for (const server of servers) {
       const targets = manifest.kind === 'docker-service'
-        ? db.prepare(`SELECT container_name FROM server_plugin_instances WHERE plugin_id=? AND server_id=?
-            AND NOT (plugin_id IN ('privatebin','librespeed') AND status='error' AND published_port IS NULL)`)
-            .all(plugin.id, server.id).map(row => row.container_name)
-        : PluginRuntime.agentTargets(plugin.id, plugin.version, server);
+        ? [containers?.get(`${server.id}:${pluginId}`)]
+        : PluginRuntime.agentTargets(pluginId, version, server);
       for (const container of targets) {
         if (typeof container !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(container)) continue;
-        services.push({ pluginId: plugin.id, serverId: server.id, container, name });
+        services.push({ pluginId, serverId: server.id, container, name });
       }
     }
-    if (!serverId) for (const {pluginId, container} of local) {
-      if (pluginId !== plugin.id || services.some(s => s.pluginId === pluginId && s.container === container)) continue;
+    if (!serverId) for (const {pluginId: approved, container} of local) {
+      if (approved !== pluginId || services.some(s => s.pluginId === pluginId && s.container === container)) continue;
       services.push({ pluginId, serverId: 0, container, name });
     }
   }

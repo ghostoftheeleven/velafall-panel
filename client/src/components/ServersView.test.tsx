@@ -45,35 +45,30 @@ function setup(
   readOnly = false,
   operator = false,
   inventoryEnabled = false,
+  owner?: string,
 ) {
   const onSelectServer = vi.fn();
-  const onEditParams = vi.fn();
-  render(
+  const view = (selected: number | null, rows: Server[]) => (
     <FeedbackProvider>
       <ServersView
+        owner={owner}
         inventoryEnabled={inventoryEnabled}
         readOnly={readOnly}
         operator={operator}
-        servers={servers}
+        servers={rows}
         bridges={[bridge]}
         subscribers={subscribers}
-        clients={[]}
-        selectedServerId={selectedServerId}
+        selectedServerId={selected}
         onSelectServer={onSelectServer}
-        onInstallServer={vi.fn()}
-        onEditParams={onEditParams}
         onServerDeleted={vi.fn()}
         onEditServer={vi.fn()}
         onServerChanged={vi.fn()}
-        onAddClient={vi.fn()}
-        onShowQr={vi.fn()}
-        onClientUpdated={vi.fn()}
-        onClientDeleted={vi.fn()}
         onOpenBridges={vi.fn()}
       />
     </FeedbackProvider>
   );
-  return { onSelectServer, onEditParams };
+  const { rerender } = render(view(selectedServerId, servers));
+  return { onSelectServer, update: (selected: number | null, rows = servers) => rerender(view(selected, rows)) };
 }
 
 const click = (el: Element) => {
@@ -82,6 +77,40 @@ const click = (el: Element) => {
 };
 
 describe('ServersView', () => {
+  it.each([true, false])('прокручивает мобильную карточку к началу и возвращает список на место только при навигации (mobile=%s)', mobile => {
+    localStorage.clear();
+    const media = window.matchMedia;
+    const match = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+      ...media(query), matches: mobile && query === '(max-width: 1023px)',
+    }));
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    try {
+      const { update } = setup();
+      expect(scroll).not.toHaveBeenCalled();
+      vi.stubGlobal('scrollY', 1240);
+      fireEvent.click(within(screen.getByRole('list', { name: 'Список серверов' })).getByText('node-1'));
+      // Короткая страница карточки может обрезать исходную позицию ещё до эффекта.
+      vi.stubGlobal('scrollY', 116);
+      update(1);
+      if (mobile) expect(scroll).toHaveBeenLastCalledWith({ top: 0, behavior: 'instant' });
+      vi.stubGlobal('scrollY', 204);
+      update(1, [server(1, { name: 'updated' }), server(2)]);
+      expect(scroll).toHaveBeenCalledTimes(mobile ? 1 : 0);
+      fireEvent.click(screen.getByRole('tab', { name: /^node-2:/ }));
+      update(2);
+      if (mobile) expect(scroll).toHaveBeenLastCalledWith({ top: 0, behavior: 'instant' });
+      fireEvent.click(screen.getByRole('tab', { name: 'Обзор' }));
+      update(null);
+      if (mobile) expect(scroll).toHaveBeenLastCalledWith({ top: 1240, behavior: 'instant' });
+      update(null, [server(1), server(2)]);
+      expect(scroll).toHaveBeenCalledTimes(mobile ? 3 : 0);
+    } finally {
+      scroll.mockRestore();
+      match.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('по умолчанию открывает страницу «Обзор» с карточками серверов; клик по карточке открывает страницу сервера', () => {
     window.localStorage.clear();
     const { onSelectServer } = setup();
@@ -266,9 +295,8 @@ describe('ServersView', () => {
   it('выбранная в городе нода удалена — инспектор показывает сводку', async () => {
     window.localStorage.setItem('dementia.servers.view.v2', 'city');
     const props = {
-      bridges: [bridge], subscribers, clients: [], selectedServerId: null, onSelectServer: vi.fn(), onInstallServer: vi.fn(), onEditParams: vi.fn(),
-      onServerDeleted: vi.fn(), onEditServer: vi.fn(), onServerChanged: vi.fn(), onAddClient: vi.fn(), onShowQr: vi.fn(),
-      onClientUpdated: vi.fn(), onClientDeleted: vi.fn(), onOpenBridges: vi.fn(),
+      bridges: [bridge], subscribers, selectedServerId: null, onSelectServer: vi.fn(),
+      onServerDeleted: vi.fn(), onEditServer: vi.fn(), onServerChanged: vi.fn(), onOpenBridges: vi.fn(),
     };
     const { rerender } = render(<FeedbackProvider><ServersView servers={[server(1), server(2)]} {...props} /></FeedbackProvider>);
     const city = await screen.findByRole('region', { name: 'Город сети' });
@@ -326,6 +354,36 @@ describe('ServersView', () => {
     window.localStorage.removeItem('dementia.servers.sort.v1');
   });
 
+  it('сохраняет избранное, тег и сортировку для владельца, исключая текст поиска', () => {
+    localStorage.clear();
+    setup([server(1, { tags: ['Дом'] }), server(2)], null, false, false, false, 'user1');
+    fireEvent.click(screen.getByLabelText('Избранное: node-1'));
+    fireEvent.click(screen.getByText('Избранное и фильтры'));
+    fireEvent.click(screen.getByText('Избранное: 1'));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Фильтр серверов по тегам' })).getByText('Дом'));
+    const search = screen.getByLabelText('Поиск серверов');
+    const sort = screen.getByLabelText('Сортировка серверов');
+    fireEvent.change(search, { target: { value: '10.0.0.1' } });
+    fireEvent.change(sort, { target: { value: 'disk' } });
+    fireEvent.click(screen.getByText('Сохранить фильтры и сортировку'));
+    expect(localStorage.getItem('dementia.favorites.user1')).toBe('[1]');
+    expect(JSON.parse(localStorage.getItem('dementia.filters.user1')!)).toEqual([
+      { status: 'all', tag: 'Дом', sort: 'disk', favorites: true },
+    ]);
+    fireEvent.change(sort, { target: { value: 'cpu' } });
+    fireEvent.change(search, { target: { value: 'нет такого сервера' } });
+    fireEvent.click(screen.getByText('Сбросить фильтр'));
+    const list = () => within(screen.getByRole('list', { name: 'Список серверов' }));
+    expect(list().getAllByRole('listitem')).toHaveLength(2);
+    fireEvent.click(screen.getByText('Избранное, Дом, Все, диск'));
+    expect(sort).toHaveValue('disk');
+    expect(search).toHaveValue('');
+    expect(list().getAllByRole('listitem')).toHaveLength(1);
+    expect(list().getByText('node-1')).toBeVisible();
+    fireEvent.click(screen.getByLabelText('Удалить фильтр 1'));
+    expect(localStorage.getItem('dementia.filters.user1')).toBe('[]');
+  });
+
   it('показывает администратору компактные виджеты плагинов и обновляет их вручную', async () => {
     window.localStorage.clear();
     vi.mocked(api.getPluginWidgets).mockClear().mockResolvedValue({
@@ -346,8 +404,11 @@ describe('ServersView', () => {
     expect(within(section).getByText('Критичных: 1, высоких: 2, средних: 0')).toBeInTheDocument();
     expect(api.getPluginWidgets).toHaveBeenCalledTimes(1);
 
+    vi.mocked(api.getPluginWidgets).mockRejectedValueOnce(new Error('Сводки временно недоступны'));
     fireEvent.click(within(section).getByRole('button', { name: 'Обновить сводки плагинов' }));
-    await waitFor(() => expect(api.getPluginWidgets).toHaveBeenCalledTimes(2));
+    expect(await within(section).findByRole('alert')).toHaveTextContent('Сводки временно недоступны');
+    expect(within(section).getByText('3')).toBeVisible();
+    expect(api.getPluginWidgets).toHaveBeenCalledTimes(2);
   });
 
   it('показывает ошибку загрузки виджетов и повторяет запрос', async () => {
@@ -588,18 +649,11 @@ it('на странице сервера и в списке не дублиру�
           servers={[server(1, { name: 'ru-tgc', agent_managed: true, plugin_badges: ['Caddy', 'Сирена SIEM'] })]}
           bridges={[]}
           subscribers={[]}
-          clients={[]}
           selectedServerId={1}
           onSelectServer={vi.fn()}
-          onInstallServer={vi.fn()}
-          onEditParams={vi.fn()}
           onServerDeleted={vi.fn()}
           onEditServer={vi.fn()}
           onServerChanged={vi.fn()}
-          onAddClient={vi.fn()}
-          onShowQr={vi.fn()}
-          onClientUpdated={vi.fn()}
-          onClientDeleted={vi.fn()}
           onOpenBridges={vi.fn()}
         />
       </FeedbackProvider>,

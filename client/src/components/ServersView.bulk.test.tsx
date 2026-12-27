@@ -76,18 +76,11 @@ function renderServers(count: number) {
         servers={servers}
         bridges={[]}
         subscribers={[]}
-        clients={[]}
         selectedServerId={null}
         onSelectServer={vi.fn()}
-        onInstallServer={vi.fn()}
-        onEditParams={vi.fn()}
         onServerDeleted={vi.fn()}
         onEditServer={vi.fn()}
         onServerChanged={vi.fn()}
-        onAddClient={vi.fn()}
-        onShowQr={vi.fn()}
-        onClientUpdated={vi.fn()}
-        onClientDeleted={vi.fn()}
         onOpenBridges={vi.fn()}
       />
     </FeedbackProvider>,
@@ -95,8 +88,11 @@ function renderServers(count: number) {
 }
 
 function selectAll(count: number) {
-  fireEvent.click(screen.getByRole('button', { name: 'Выбрать' }));
-  fireEvent.click(screen.getByRole('button', { name: `Все (${count})` }));
+  const actions = within(screen.getByRole('group', { name: 'Действия со списком серверов' }));
+  fireEvent.click(actions.getByRole('button', { name: 'Выбрать' }));
+  const toolbar = within(screen.getByRole('group', { name: 'Групповые действия' }));
+  fireEvent.click(toolbar.getByRole('button', { name: `Все (${count})` }));
+  return toolbar;
 }
 
 describe('групповые операции серверов', () => {
@@ -108,7 +104,7 @@ describe('групповые операции серверов', () => {
   it('делит больше 100 серверов на последовательные пакеты и показывает прогресс', { timeout: 45_000 }, async () => {
     const total = 150;
     renderServers(total);
-    selectAll(total);
+    const toolbar = selectAll(total);
 
     const first = deferred<BulkResponse>();
     const second = deferred<BulkResponse>();
@@ -116,13 +112,13 @@ describe('групповые операции серверов', () => {
       .mockImplementationOnce(() => first.promise)
       .mockImplementationOnce(() => second.promise);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Синхронизировать' }));
+    fireEvent.click(toolbar.getByRole('button', { name: 'Синхронизировать' }));
 
     await waitFor(() => expect(api.bulkServersAction).toHaveBeenCalledTimes(1));
     const firstInput = vi.mocked(api.bulkServersAction).mock.calls[0][0];
     expect(firstInput.server_ids).toHaveLength(100);
-    expect(await screen.findByRole('progressbar', { name: 'Прогресс групповой операции' })).toHaveAttribute('aria-valuenow', '0');
-    expect(screen.getByTestId('bulk-report')).toHaveTextContent('0/150');
+    expect(await toolbar.findByRole('progressbar', { name: 'Прогресс групповой операции' })).toHaveAttribute('aria-valuenow', '0');
+    expect(toolbar.getByTestId('bulk-report')).toHaveTextContent('0/150');
 
     first.resolve({
       success: true,
@@ -131,7 +127,7 @@ describe('групповые операции серверов', () => {
     });
 
     await waitFor(() => expect(api.bulkServersAction).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('progressbar', { name: 'Прогресс групповой операции' })).toHaveAttribute('aria-valuenow', '100');
+    expect(toolbar.getByRole('progressbar', { name: 'Прогресс групповой операции' })).toHaveAttribute('aria-valuenow', '100');
     const secondInput = vi.mocked(api.bulkServersAction).mock.calls[1][0];
     expect(secondInput.server_ids).toHaveLength(50);
 
@@ -141,8 +137,8 @@ describe('групповые операции серверов', () => {
       results: (secondInput.server_ids ?? []).map((id) => ({ server_id: id, ok: true })),
     });
 
-    await waitFor(() => expect(screen.getByTestId('bulk-report')).toHaveTextContent('150/150'));
-    expect(screen.queryByRole('progressbar', { name: 'Прогресс групповой операции' })).toBeNull();
+    await waitFor(() => expect(toolbar.getByTestId('bulk-report')).toHaveTextContent('150/150'));
+    expect(toolbar.queryByRole('progressbar', { name: 'Прогресс групповой операции' })).toBeNull();
     const sentIds = vi.mocked(api.bulkServersAction).mock.calls.flatMap(([input]) => input.server_ids ?? []);
     expect(sentIds).toHaveLength(total);
     expect(new Set(sentIds).size).toBe(total);

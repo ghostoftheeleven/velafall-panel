@@ -14,7 +14,7 @@ import { Traffic } from '../extensions/vpn/Traffic';
 import { FleetLoad } from './FleetLoad';
 import { Strata } from './Strata';
 import { Field } from './ui/Controls';
-import { PluginWidgetsRow } from './ServersView';
+import { PluginWidgetsRow } from './PluginWidgetsRow';
 
 type Props = { onBackups?: () => void; owner: string; servers: Server[]; onAddServer: () => void; plugins: CatalogPluginItem[]; servicesOnly: boolean };
 const headings = {

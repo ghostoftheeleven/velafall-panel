@@ -1,305 +1,136 @@
-import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLiveUpdates } from '../live';
-import type { AdminUser, Bridge, CatalogPluginItem, Client, MigrationStatus, Server, Subscriber } from '../types';
+import type { AdminUser, Bridge, MigrationStatus, PluginsOverview, Server, Subscriber } from '../types';
+import { mergeResourceErrors, readPanelResources, type PanelDataResourceErrors } from './panelResources';
+
+const emptyPlugins: PluginsOverview = { installed_ids: [], catalog: [], repos: [] };
+
+interface RefreshQueue {
+  identity: string;
+  inFlight: Promise<void> | null;
+  pending: Set<string> | 'full' | null;
+}
 
 interface UsePanelDataOptions {
   user: AdminUser | null;
-  isGuest: boolean;
   initialSelectedServerId?: number | null;
 }
 
-export type PanelDataResource = 'servers' | 'subscribers' | 'bridges' | 'settings' | 'migration' | 'panelIp' | 'plugins' | 'clients';
-export type PanelDataResourceErrors = Partial<Record<PanelDataResource, string>>;
-
-type SettledRead<T> = { ok: true; value: T } | { ok: false; error: unknown } | null;
-
-async function settleRead<T>(read: (() => Promise<T>) | null): Promise<SettledRead<T>> {
-  if (!read) return null;
-  try {
-    return { ok: true, value: await read() };
-  } catch (error) {
-    return { ok: false, error };
-  }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : 'Неизвестная ошибка загрузки';
-}
-
-export function usePanelData({ user, isGuest, initialSelectedServerId = null }: UsePanelDataOptions) {
+export function usePanelData({ user, initialSelectedServerId = null }: UsePanelDataOptions) {
   const [servers, setServers] = useState<Server[]>([]);
   const [selectedServerId, setSelectedServerId] = useState<number | null>(initialSelectedServerId);
-  const [clients, setClients] = useState<Client[]>([]);
   const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
   const [bridges, setBridges] = useState<Bridge[]>([]);
-  const [installedPlugins, setInstalledPlugins] = useState<string[]>([]);
-  const [catalogPlugins, setCatalogPlugins] = useState<CatalogPluginItem[]>([]);
+  const [plugins, setPlugins] = useState(emptyPlugins);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const [resourceErrors, setResourceErrors] = useState<PanelDataResourceErrors>({});
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
-  // База ссылок подписок: резервный домен (через мосты), если включён, иначе публичный адрес панели
   const [subscriptionUrl, setSubscriptionUrl] = useState<string | null>(null);
-  const subscriptionBase = subscriptionUrl || publicUrl;
-  // Обнаруженная смена IP панели (PanelAddressService): домен и мосты ведут на старый адрес, пока его не обновят
   const [panelIpChange, setPanelIpChange] = useState<{ known: string | null; detected: string | null } | null>(null);
-  // Номер последнего запроса клиентов: ответ для ранее выбранного сервера отбрасывается
-  const clientsRequestRef = useRef(0);
-  const identityEpochRef = useRef(0);
-  const dataInFlightRef = useRef(false);
-  const pendingRefreshRef = useRef<{ full: boolean; scopes: Set<string> } | null>(null);
   const [migrationState, setMigrationState] = useState<MigrationStatus['state']>('idle');
 
-  const loadData = async (scopes?: Set<string>) => {
-    if (!user) return;
-    if (dataInFlightRef.current) {
-      const pending = pendingRefreshRef.current ?? { full: false, scopes: new Set<string>() };
-      if (!scopes) {
-        pending.full = true;
-      } else if (!pending.full) {
-        for (const s of scopes) pending.scopes.add(s);
-      }
-      pendingRefreshRef.current = pending;
+  const identity = user ? user.id + ':' + user.role : null;
+  const admin = user?.role !== 'guest' && user?.role !== 'operator';
+  const previousIdentity = useRef(identity);
+  const active = useRef<RefreshQueue | null>(null);
+
+  useLayoutEffect(() => {
+    const previous = previousIdentity.current;
+    previousIdentity.current = identity;
+    active.current = identity ? { identity, inFlight: null, pending: null } : null;
+    // До первого ответа /auth/me сохраняем маршрут. При выходе или смене роли очищаем данные до отрисовки.
+    if (previous !== null && previous !== identity) {
+      setServers([]);
+      setSelectedServerId(null);
+      setSubscribers([]);
+      setBridges([]);
+      setPlugins(emptyPlugins);
+      setPublicUrl(null);
+      setSubscriptionUrl(null);
+      setPanelIpChange(null);
+      setMigrationState('idle');
+      setLoading(true);
+      setOffline(false);
+      setResourceErrors({});
+    }
+    return () => { active.current = null; };
+  }, [identity]);
+
+  const loadData = useCallback(async function loadData(scopes?: ReadonlySet<string>): Promise<void> {
+    const queue = active.current;
+    if (!queue || queue.identity !== identity) return;
+    if (queue.inFlight) {
+      if (!scopes) queue.pending = 'full';
+      else if (queue.pending !== 'full') queue.pending = new Set([...(queue.pending ?? []), ...scopes]);
+      // Операция, заставшая фоновое чтение, ждёт и объединённый запрос со своими изменениями.
+      const current = queue.inFlight;
+      await current;
+      if (queue === active.current) await queue.inFlight;
       return;
     }
-    dataInFlightRef.current = true;
-    const epoch = identityEpochRef.current;
-    try {
-      const needFull = !scopes || scopes.has('other');
-      const needServers = needFull || scopes.has('servers') || scopes.has('clients') || scopes.has('bridges');
-      const needSubscribers = needFull || scopes.has('subscribers') || scopes.has('clients');
-      const needBridges = needFull || scopes.has('bridges');
-      const needSettings = needFull || scopes.has('settings') || scopes.has('security');
-      const needMigration = !isGuest && user.role !== 'operator' && (needFull || scopes.has('migration'));
-      const needPanelIp = !isGuest && user.role !== 'operator' && (needFull || scopes.has('security'));
-
-      const [serversResult, subscribersResult, bridgesResult, settingsResult, migrationResult, panelIpResult, pluginsResult] = await Promise.all([
-        settleRead(needServers ? () => api.getServers() : null),
-        settleRead(needSubscribers ? () => api.getSubscribers() : null),
-        settleRead(needBridges ? () => api.getBridges() : null),
-        settleRead(needSettings ? () => api.getSettings() : null),
-        settleRead(needMigration ? () => api.getMigrationStatus() : null),
-        settleRead(needPanelIp ? () => api.getPanelIp() : null),
-        settleRead(needFull || scopes?.has('plugins') ? () => api.getPlugins() : null),
-      ]);
-      if (epoch !== identityEpochRef.current) return;
-
-      const successfulResources = new Set<PanelDataResource>();
-      const failedResources = new Map<PanelDataResource, string>();
-      let requestedResources = 0;
-      const readValue = <T,>(resource: PanelDataResource, result: SettledRead<T>): T | null => {
-        if (result === null) return null;
-        requestedResources += 1;
-        if (result.ok) {
-          successfulResources.add(resource);
-          return result.value;
-        }
-        failedResources.set(resource, errorText(result.error));
-        return null;
-      };
-
-      const serversData = readValue('servers', serversResult);
-      const subscribersData = readValue('subscribers', subscribersResult);
-      const bridgesData = readValue('bridges', bridgesResult);
-      const settings = readValue('settings', settingsResult);
-      const migration = readValue('migration', migrationResult);
-      const panelIp = readValue('panelIp', panelIpResult);
-      const pluginsData = readValue('plugins', pluginsResult);
-
-      if (pluginsData) {
-        setInstalledPlugins(pluginsData.installed_ids);
-        setCatalogPlugins(pluginsData.catalog);
-      }
+    queue.inFlight = readPanelResources(admin, scopes).then(result => {
+      if (queue !== active.current) return;
+      const { plugins, migration, panelIp, servers, subscribers, bridges, settings, errors, requested } = result;
+      if (plugins) setPlugins(plugins);
       if (migration) setMigrationState(migration.state);
       if (panelIp) setPanelIpChange(panelIp.changed ? { known: panelIp.known, detected: panelIp.detected } : null);
-      if (serversData) {
-        setServers(serversData);
-        setSelectedServerId((current) =>
-          current !== null && serversData.some((s) => s.id === current) ? current : null
-        );
+      if (servers) {
+        setServers(servers);
+        setSelectedServerId(current => current !== null && servers.some(s => s.id === current) ? current : null);
       }
-      if (subscribersData) setSubscribers(subscribersData);
-      if (bridgesData) setBridges(bridgesData);
+      if (subscribers) setSubscribers(subscribers);
+      if (bridges) setBridges(bridges);
       if (settings) {
         setPublicUrl(settings.public_url || null);
         setSubscriptionUrl(settings.subscription_url || null);
       }
-
-      if (requestedResources > 0) {
-        setResourceErrors((current) => {
-          const next = { ...current };
-          let changed = false;
-          for (const resource of successfulResources) {
-            if (resource in next) {
-              delete next[resource];
-              changed = true;
-            }
-          }
-          for (const [resource, message] of failedResources) {
-            if (next[resource] !== message) {
-              next[resource] = message;
-              changed = true;
-            }
-          }
-          return changed ? next : current;
-        });
-      }
-      if (failedResources.size > 0) {
-        console.error('Ошибка частичной загрузки данных:', Object.fromEntries(failedResources));
-      }
-      if (successfulResources.size > 0) {
-        setOffline(false);
-      } else if (needFull && requestedResources > 0) {
+      setResourceErrors(current => mergeResourceErrors(current, result));
+      const failures = Object.keys(errors).length;
+      if (failures) console.error('Ошибка частичной загрузки данных:', errors);
+      if (failures < requested.length) setOffline(false);
+      else if (result.full && failures) setOffline(true);
+    }).catch(error => {
+      if (queue === active.current) {
+        console.error('Ошибка загрузки данных:', error);
         setOffline(true);
       }
-    } catch (err) {
-      if (epoch === identityEpochRef.current) {
-        console.error('Ошибка загрузки данных:', err);
-        setOffline(true);
-      }
-    } finally {
-      if (epoch === identityEpochRef.current) {
-        dataInFlightRef.current = false;
+    }).finally(() => {
+      // Старый ответ не завершает опрос новой сессии и не забирает её очередь.
+      if (queue === active.current) {
+        queue.inFlight = null;
         setLoading(false);
-        const pending = pendingRefreshRef.current;
-        if (pending) {
-          pendingRefreshRef.current = null;
-          void loadersRef.current.loadData(pending.full ? undefined : pending.scopes);
-        }
+        const queued = queue.pending;
+        queue.pending = null;
+        if (queued) void loadData(queued === 'full' ? undefined : queued);
       }
-    }
-  };
+    });
+    return queue.inFlight;
+  }, [admin, identity]);
 
-  const loadClients = async (serverId: number) => {
-    const requestId = ++clientsRequestRef.current;
-    const epoch = identityEpochRef.current;
-    const currentRequest = () => requestId === clientsRequestRef.current && epoch === identityEpochRef.current;
-    try {
-      const data = await api.getClients(serverId);
-      if (!currentRequest()) return;
-      setClients(data);
-      setResourceErrors((current) => {
-        if (!current.clients) return current;
-        const next = { ...current };
-        delete next.clients;
-        return next;
-      });
-    } catch (err) {
-      if (!currentRequest()) return;
-      console.error('Ошибка загрузки клиентов:', err);
-      const message = errorText(err);
-      setResourceErrors((current) => current.clients === message ? current : { ...current, clients: message });
-    }
-  };
+  useEffect(() => { void loadData(); }, [loadData]);
 
-  // Выход из учётной записи, 401 или смена пользователя/роли: все данные прежней сессии стираются сразу,
-  // чтобы следующий пользователь в той же вкладке никогда их не увидел даже на один кадр.
-  const identity = user ? `${user.id}:${user.role}` : null;
-  const prevIdentityRef = useRef<string | null>(identity);
-  const hadSessionIdentityRef = useRef(Boolean(identity));
-  useEffect(() => {
-    if (prevIdentityRef.current === identity) return;
-    const hadSessionIdentity = hadSessionIdentityRef.current;
-    if (identity) hadSessionIdentityRef.current = true;
-    prevIdentityRef.current = identity;
-    if (!hadSessionIdentity) return;
-    identityEpochRef.current += 1;
-    clientsRequestRef.current += 1;
-    pendingRefreshRef.current = null;
-    dataInFlightRef.current = false;
-    setServers([]);
-    setSelectedServerId(null);
-    setClients([]);
-    setSubscribers([]);
-    setBridges([]);
-    setInstalledPlugins([]);
-    setCatalogPlugins([]);
-    setPublicUrl(null);
-    setSubscriptionUrl(null);
-    setPanelIpChange(null);
-    setMigrationState('idle');
-    setLoading(true);
-    setOffline(false);
-    setResourceErrors({});
-  }, [identity]);
-
-  const loadersRef = useRef({ loadData, loadClients });
-  useEffect(() => {
-    loadersRef.current = { loadData, loadClients };
-  });
+  const refresh = useCallback((scopes?: string[]) => {
+    if (!document.hidden) void loadData(scopes?.length ? new Set(scopes) : undefined);
+  }, [loadData]);
+  const live = useLiveUpdates(Boolean(user) && user?.role !== 'guest', refresh);
 
   useEffect(() => {
-    if (user) {
-      loadersRef.current.loadData();
-    }
-  }, [user]);
-
-  useEffect(() => {
-    if (selectedServerId !== null && user) {
-      loadersRef.current.loadClients(selectedServerId);
-    }
-  }, [selectedServerId, user]);
-
-  // Живые обновления по WebSocket (гостю сокет не нужен: он опрашивает API); при обрыве работает прежний опрос
-  const refresh = (scopes?: string[]) => {
-    if (document.hidden) return;
-    const scopeSet = scopes?.length ? new Set(scopes) : undefined;
-    loadersRef.current.loadData(scopeSet);
-    const needClients = !scopeSet || scopeSet.has('clients') || scopeSet.has('servers') || scopeSet.has('subscribers') || scopeSet.has('other');
-    if (selectedServerId !== null && needClients) loadersRef.current.loadClients(selectedServerId);
-  };
-  const live = useLiveUpdates(Boolean(user) && !isGuest, refresh);
-
-  // Вернулась сеть (телефон вышел из метро или проснулся) — не ждём очередного опроса
-  const refreshRef = useRef(refresh);
-  useEffect(() => {
-    refreshRef.current = refresh;
-  });
-  useEffect(() => {
-    if (!user) return;
-    const onOnline = () => refreshRef.current();
-    window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
-  }, [user]);
-
-  // Периодический опрос: раз в 15 секунд, а пока сокет жив — лишь как страховка раз в минуту
-  useEffect(() => {
-    if (!user) return;
-    const interval = setInterval(() => {
-      if (document.hidden) return;
-      loadersRef.current.loadData();
-      if (selectedServerId !== null) {
-        loadersRef.current.loadClients(selectedServerId);
-      }
-    }, live ? 60000 : 15000);
-    return () => clearInterval(interval);
-  }, [selectedServerId, user, live]);
+    if (!identity) return;
+    const reload = () => refresh();
+    window.addEventListener('online', reload);
+    const timer = setInterval(reload, live ? 60_000 : 15_000);
+    return () => {
+      window.removeEventListener('online', reload);
+      clearInterval(timer);
+    };
+  }, [identity, live, refresh]);
 
   return {
-    servers,
-    setServers,
-    selectedServerId,
-    setSelectedServerId,
-    clients,
-    setClients,
-    subscribers,
-    setSubscribers,
-    bridges,
-    installedPlugins,
-    catalogPlugins,
-    loading,
-    offline,
-    resourceErrors,
-    publicUrl,
-    setPublicUrl,
-    subscriptionUrl,
-    setSubscriptionUrl,
-    subscriptionBase,
-    panelIpChange,
-    migrationState,
-    live,
-    loadData,
-    refresh,
+    servers, setServers, selectedServerId, setSelectedServerId,
+    subscribers, setSubscribers, bridges, plugins,
+    loading, offline, resourceErrors, publicUrl, setPublicUrl, setSubscriptionUrl,
+    subscriptionBase: subscriptionUrl || publicUrl, panelIpChange, migrationState,
+    live, loadData, refresh,
   };
 }

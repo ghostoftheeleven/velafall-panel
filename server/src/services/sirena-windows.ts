@@ -1,5 +1,5 @@
 import { AgentJobs } from './agent-jobs.js';
-import { cancelControls, enqueueControl, windowsJobs } from './agent-controls.js';
+import { cancelControls, enqueueControl, windowsJobHistory, windowsJobs } from './agent-controls.js';
 import { db } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
 
@@ -58,16 +58,19 @@ export function windowsActions(pluginId: string, version?: string) {
       if (action === 'update') throw new HttpError(400,'Неизвестное действие Sirena');
       return enqueueControl(hostId,action);
     },
-    windowsHosts() {
+    windowsHosts(includeJobs = false) {
       check();
-      return db.prepare(`SELECT id,name,hostname,last_seen,interval_seconds,sirena_enabled,sirena_snapshot FROM hosts
+      const rows = db.prepare(`SELECT id,name,hostname,last_seen,interval_seconds,sirena_enabled,sirena_snapshot FROM hosts
         WHERE kind='agent' AND revoked_at IS NULL AND json_extract(metrics_json,'$.platform')='windows' ORDER BY id`)
-        .all().map(row => ({
-          id: row.id, name: row.name, hostname: row.hostname, lastSeen: row.last_seen,
-          online: Date.now() - Date.parse(String(row.last_seen)) < 1000 * (10 + 3 * Number(row.interval_seconds)),
-          enabled: !!row.sirena_enabled,
-          sirena: row.sirena_snapshot ? JSON.parse(String(row.sirena_snapshot)) : null,
-        }));
+        .all();
+      const jobs = includeJobs ? windowsJobHistory(rows.map(row => Number(row.id))) : undefined;
+      return rows.map(row => ({
+        ...(jobs && { jobs: jobs.get(Number(row.id)) ?? [] }),
+        id: row.id, name: row.name, hostname: row.hostname, lastSeen: row.last_seen,
+        online: Date.now() - Date.parse(String(row.last_seen)) < 1000 * (10 + 3 * Number(row.interval_seconds)),
+        enabled: !!row.sirena_enabled,
+        sirena: row.sirena_snapshot ? JSON.parse(String(row.sirena_snapshot)) : null,
+      }));
     },
     setWindowsEnabled(hostId: number, enabled: boolean) {
       check();

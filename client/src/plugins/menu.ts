@@ -118,8 +118,18 @@ export function pluginRoutes(plugin: PluginMenuSource, readOnly: boolean, operat
   });
 }
 
+/** Меню и бандл получают один и тот же доступный маршрут, в том числе при открытии ссылки напрямую. */
+export function resolvePluginSection(plugin: PluginMenuSource, requested: string, readOnly = false, operator = false) {
+  const routes = pluginRoutes(plugin, readOnly, operator);
+  const menu = routes.filter(item => !item.parent);
+  const parent = routes.find(item => item.id === requested)?.parent ?? requested;
+  const current = menu.find(item => item.id === parent) ?? menu[0] ?? null;
+  const section = current?.id === parent ? requested : current?.id;
+  return { menu, current, section, parent };
+}
+
 export function pluginSectionParent(plugin: PluginMenuSource, section: string, readOnly = false, operator = false): string {
-  return pluginRoutes(plugin, readOnly, operator).find(item => item.id === section)?.parent ?? section;
+  return resolvePluginSection(plugin, section, readOnly, operator).parent;
 }
 
 export function getPluginMenu(plugin: PluginMenuSource, readOnly = false, operator = false): PluginMenuItem[] {

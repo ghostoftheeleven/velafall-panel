@@ -1,5 +1,5 @@
 import {
-  PLUGIN_PERMISSIONS,
+  PLUGIN_PERMISSIONS, SDK6_PERMISSIONS,
   type DockerInputSpec,
   type DockerServiceSpec,
   type PluginCatalogDocument,
@@ -24,8 +24,8 @@ const CPUS_RE = /^\d+(\.\d+)?$/;
 const CAP_DROP_RE = /^[A-Z_]{2,32}$/;
 const CATEGORIES: ReadonlySet<string> = new Set(['vpn', 'service', 'network', 'utility']);
 const KINDS: ReadonlySet<string> = new Set(['builtin', 'docker-service', 'runtime']);
-const SDK5_PERMISSIONS: ReadonlySet<string> = new Set(PLUGIN_PERMISSIONS);
-const SDK6_ONLY_PERMISSIONS: ReadonlySet<string> = new Set(['storage:read', 'storage:write', 'tasks:register', 'health:register', 'services:register']);
+const KNOWN_PERMISSIONS: ReadonlySet<string> = new Set(PLUGIN_PERMISSIONS);
+const SDK6_ONLY_PERMISSIONS: ReadonlySet<string> = new Set(SDK6_PERMISSIONS);
 interface PluginVersionParts {
   core: [number, number, number];
   prerelease: string[];
@@ -271,7 +271,7 @@ function validateSdk5Permissions(raw: unknown, pluginId: string, sdkVersion: num
     if (typeof permission !== 'string' || permission.length === 0) {
       throw new HttpError(400, `Элементы permissions плагина ${pluginId} должны быть непустыми строками`);
     }
-    if (!SDK5_PERMISSIONS.has(permission)) {
+    if (!KNOWN_PERMISSIONS.has(permission)) {
       throw new HttpError(400, `Неизвестное разрешение плагина ${pluginId}: ${permission}`);
     }
     if (sdkVersion < 6 && SDK6_ONLY_PERMISSIONS.has(permission)) {
@@ -415,6 +415,15 @@ function validateDeclaredServices(raw: unknown, pluginId: string): PluginDeclare
   });
 }
 
+export function parseSdkVersion(value: unknown, pluginId: string): number | undefined {
+  if (value === undefined) return;
+  const version = Number(value);
+  if (!Number.isInteger(version) || version < 1 || version > 100) {
+    throw new HttpError(400, `Некорректное поле sdk_version у плагина ${pluginId}`);
+  }
+  return version;
+}
+
 export function validateManifest(raw: unknown, allowBuiltin = false): PluginManifest {
   if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Некорректный манифест плагина');
   const m = raw as Record<string, unknown>;
@@ -461,14 +470,7 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
     : [];
 
   const docker = m.kind === 'docker-service' ? validateDockerSpec(m.docker, allowBuiltin) : undefined;
-  let sdk_version: number | undefined;
-  if (m.sdk_version !== undefined) {
-    const num = Number(m.sdk_version);
-    if (!Number.isInteger(num) || num < 1 || num > 100) {
-      throw new HttpError(400, `Некорректное поле sdk_version у плагина ${m.id}`);
-    }
-    sdk_version = num;
-  }
+  const sdk_version = parseSdkVersion(m.sdk_version, m.id);
   let min_panel_version: string | undefined;
   if (m.min_panel_version !== undefined) {
     if (typeof m.min_panel_version !== 'string' || !VERSION_RE.test(m.min_panel_version)) {

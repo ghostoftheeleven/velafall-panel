@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { hostsApi, type MonitoredHost } from '../api/hosts';
 import type { Server } from '../types';
 
@@ -9,7 +9,7 @@ export function useServerInventory(servers: InventoryServer[], enabled: boolean)
   const [hosts, setHosts] = useState<MonitoredHost[]>();
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
-  const refresh = () => setRevision(n => n + 1);
+  const refresh = useCallback(() => setRevision(n => n + 1), []);
   // Несколько карточек серверов могут показывать один и тот же агент.
   const [pendingUpdates, setPendingUpdates] = useState<number[]>([]);
   async function requestUpdate(id: number) {

@@ -1,3 +1,4 @@
+import { activePlugins, type ActivePlugin } from '../plugins/installed.js';
 import { windowsActions } from './sirena-windows.js';
 import { db, getSetting } from '../db/index.js';
 import { workers } from '../extensions/workers.js';
@@ -14,18 +15,24 @@ const minimum = new Map([
 
 export const isServiceWorker = (id: string) => minimum.has(id);
 
-export function serviceProvider(id: string) {
+export function workerManifest(plugin?: ActivePlugin) {
+  if (plugin?.repo === 'official' && Object.hasOwn(workers, plugin.manifest.id)) return plugin.manifest;
+}
+
+export function serviceInfo(plugin?: ActivePlugin) {
+  const manifest = workerManifest(plugin);
+  if (!manifest) return;
+  const { id, version, kind, permissions } = manifest;
   const min = minimum.get(id);
-  if (!min || !Object.hasOwn(workers, id)) return;
-  const row = db.prepare("SELECT version,manifest_json FROM installed_plugins WHERE id=? AND repo_id='official' AND enabled=1").get(id);
-  if (!row || compareVersions(String(row.version), min) < 0) return;
-  let manifest;
-  try { manifest = JSON.parse(String(row.manifest_json)); } catch { return; }
+  if (!min || compareVersions(version, min) < 0) return;
   const docker = id === 'privatebin' || id === 'librespeed';
-  if (manifest?.id !== id || manifest.version !== row.version ||
-      manifest.kind !== (docker ? 'docker-service' : 'runtime') ||
-      (!docker && (!Array.isArray(manifest.permissions) || !manifest.permissions.includes('ssh')))) return;
-  return { name: String(manifest.name || id), version: String(row.version), protocol: undefined };
+  if (kind !== (docker ? 'docker-service' : 'runtime') ||
+      (!docker && (!Array.isArray(permissions) || !permissions.includes('ssh')))) return;
+  return { name: String(manifest.name || id), version, protocol: undefined };
+}
+
+function serviceProvider(id: string) {
+  return serviceInfo(activePlugins(id).get(id));
 }
 
 type NodeRef = { id: number; host_id?: number | null };

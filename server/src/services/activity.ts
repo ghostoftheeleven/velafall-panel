@@ -1,16 +1,18 @@
-// Учитываем операции до начала снимка, в том числе между двумя вызовами очереди SSH.
-let active = 0;
-export function beginActivity(): () => void {
-  active++;
+// Перенос ждёт записи, включая промежутки между двумя вызовами SSH.
+// Остановка дополнительно ждёт ответы HTTP и чтения, даже если клиент уже отключился.
+type Scope = 'write' | 'shutdown';
+const active = { write: 0, shutdown: 0 };
+export function beginActivity(scope: Scope = 'write'): () => void {
+  active[scope]++;
   let done = false;
   return () => {
-    if (!done) active--;
+    if (!done) active[scope]--;
     done = true;
   };
 }
 
-export async function trackActivity<T>(work: () => Promise<T>): Promise<T> {
-  const release = beginActivity();
+export async function trackActivity<T>(work: () => Promise<T>, scope: Scope = 'write'): Promise<T> {
+  const release = beginActivity(scope);
   try {
     return await work();
   } finally {
@@ -18,6 +20,6 @@ export async function trackActivity<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-export function hasActivity(): boolean {
-  return active > 0;
+export function hasActivity(scope: Scope = 'write'): boolean {
+  return active.write > 0 || (scope === 'shutdown' && active.shutdown > 0);
 }

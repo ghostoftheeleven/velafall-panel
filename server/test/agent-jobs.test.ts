@@ -86,6 +86,21 @@ it('сериализует действия с SSH и проверяет рез�
   expect(AgentJobs.list(2)).toEqual([]);
 });
 
+it('во время остановки принимает результат активного задания и оставляет следующее в очереди', async () => {
+  const ws = await connect();
+  const sent = frame(ws);
+  const first = enqueue('start');
+  expect((await sent).id).toBe(first.id);
+  const second = enqueue('stop');
+  AgentJobs.stopScheduling();
+  ws.send(JSON.stringify({ type: 'result', id: first.id, result: 'running' }));
+  await vi.waitFor(() => expect(isExclusiveBusy(serverId)).toBe(false));
+  expect(AgentJobs.list(1)).toMatchObject([
+    { id: second.id, state: 'queued' },
+    { id: first.id, state: 'succeeded' },
+  ]);
+});
+
 it('не принимает чужой токен, запрещает произвольные действия и отключает очередь без помощника', async () => {
   const stranger = await open();
   stranger.send(JSON.stringify({type:'auth',token:'f'.repeat(64),managed:true}));

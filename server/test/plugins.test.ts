@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import os from 'node:os';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -15,7 +15,7 @@ import { ProvisionService } from '../src/services/provision.service.js';
 import { AuthService } from '../src/services/auth.service.js';
 import { createAdminApi } from './helpers/api.js';
 import { getServer, insertServer } from './helpers/db.js';
-import { stubSsh } from './helpers/ssh-stub.js';
+import { stubSsh, type SshResult } from './helpers/ssh-stub.js';
 import { startTestServer } from './test-app.js';
 import { decryptSecret } from '../src/services/secrets.service.js';
 
@@ -73,13 +73,13 @@ describe('Система плагинов и сторонние репозито
     expect(initial.body.catalog.some((p: { kind: string }) => p.kind === 'builtin')).toBe(false);
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'amneziawg')).toMatchObject({
       kind: 'runtime',
-      version: '2.7.0',
+      version: '2.7.1',
       sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
-      version: '2.6.0',
+      version: '2.6.1',
       sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
@@ -111,9 +111,9 @@ describe('Система плагинов и сторонние репозито
       expect(plugin.runtime?.server_sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(plugin.runtime?.client_sha256).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.6.1', sdk_version: 5 });
-    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.4.0', sdk_version: 5 });
-    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '2.2.0', min_panel_version: '0.3.61', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
+    expect(validated.plugins.find((p) => p.id === 'midnight-protocol')).toMatchObject({ kind: 'runtime', version: '2.6.2', sdk_version: 5 });
+    expect(validated.plugins.find((p) => p.id === 'caddy-manager')).toMatchObject({ kind: 'runtime', version: '1.4.1', sdk_version: 5 });
+    expect(validated.plugins.find((p) => p.id === 'sirena')).toMatchObject({ kind: 'runtime', version: '2.2.1', min_panel_version: '0.3.61', sdk_version: 5, permissions: expect.arrayContaining(['db', 'telegram']) });
   });
 
   it('операции install/uninstall одного плагина сериализуются per-plugin mutex', async () => {
@@ -846,12 +846,16 @@ case "$1" in
   *) exit 2 ;;
 esac`, { mode: 0o700 });
       let scenario = 'success';
-      const execute = (command: string, input?: string) => {
-        const result = spawnSync('/bin/sh', ['-c', command], {
-          cwd: dir, env: { PATH: `${dir}:/usr/bin:/bin`, MODE: scenario, NAME: name }, encoding: 'utf8', input,
+      // Пока оболочка выполняет откат, Node.js должен обслуживать и клиент, и тестовый HTTP-сервер.
+      const execute = (command: string, input?: string) => new Promise<SshResult>((resolve, reject) => {
+        const child = execFile('/bin/sh', ['-c', command], {
+          cwd: dir, env: { PATH: `${dir}:/usr/bin:/bin`, MODE: scenario, NAME: name }, encoding: 'utf8',
+        }, (error, stdout, stderr) => {
+          if (error && typeof error.code !== 'number') return reject(error);
+          resolve({ code: Number(error?.code ?? 0), stdout, stderr });
         });
-        return { code: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
-      };
+        child.stdin?.end(input);
+      });
       stubSsh(({ command, input }) => execute(command, input));
       try {
         const apply = (port: number) => admin.api(url, 'POST', { inputs: { HOST_PORT: port } });
@@ -864,11 +868,11 @@ esac`, { mode: 0o700 });
           const file = path.join(dir, 'app.py');
           fs.writeFileSync(file, 'previous script');
           const command = replaceDockerService('', name, 'privatebin', ['docker run -d', '--name', name, 'image'], dir);
-          expect(execute(command, 'new script').code).toBe(1);
+          expect((await execute(command, 'new script')).code).toBe(1);
           expect(fs.readFileSync(file, 'utf8')).toBe('previous script');
           expect(state()).toBe(old);
           scenario = 'success';
-          expect(execute(command, 'new script').code).toBe(0);
+          expect((await execute(command, 'new script')).code).toBe(0);
           expect(fs.readFileSync(file, 'utf8')).toBe('new script');
           expect(fs.readdirSync(dir).sort()).toEqual(['app.py', name, 'docker']);
           return;
@@ -905,7 +909,7 @@ esac`, { mode: 0o700 });
         db.prepare('DELETE FROM servers WHERE id=?').run(id);
         fs.rmSync(dir, { recursive: true, force: true });
       }
-    });
+    }, 30_000);
 
   it('не даёт отключить docker-service плагин, пока он установлен на нодах (409 с именами)', async () => {
     vi.spyOn(PluginRuntime, 'installBundles').mockImplementation(async (_id, _version, _runtime, persist) => persist?.());

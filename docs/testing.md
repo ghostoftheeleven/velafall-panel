@@ -28,18 +28,58 @@ Cloudflare: `cloudflare-panel.test.ts` — реальные API/БД/файлы 
 `test/setup.ts` подменяет `ResizeObserver` и `matchMedia`, которых нет в jsdom. API подменяется `vi.mock('../api')`. Правило то же: тест на баг
 должен падать на старом коде.
 
+## Локальный запуск
+
+Команды выполняются из корня панели. Оба `npm ci` должны запускать `postinstall` для [подготовки расширений](plugins.md#исходники-расширений-vpn). После смены закреплённого коммита повторите установку в обоих каталогах.
+
 ```bash
-cd server
-npm test                                   # всё (≈ 1–2 мин; Docker-тесты пропускаются, если нод нет)
-npx vitest run test/provision-service.test.ts      # один файл
-npx vitest run -t "лимит клиентов"                 # по названию
-npm i --no-save @vitest/coverage-v8@3.2.7          # один раз (без правки package.json)
-npx vitest run --coverage --coverage.provider=v8 --coverage.include='src/**'
+(cd server && npm ci && npx tsc --noEmit && npm run lint && npm test && npm run build)
+(cd client && npm ci && npx tsc -b && npm run lint && npm test && npx vite build)
 ```
 
-`npx tsc --noEmit` проверяет только `src` — типы тестов не проверяются (`Response.json()` возвращает `unknown`).
+Серверный `tsc --noEmit` охватывает только `src`. Файлы `server/test` нужно запускать через Vitest. После установки зависимостей можно проверить только затронутые модули.
+
+```bash
+(cd server && npm test -- test/scheduler.test.ts test/extension-scheduler.test.ts test/shutdown.test.ts test/shutdown-runtime.test.ts)
+(cd server && npm test -- test/uptime.test.ts test/server-metrics.test.ts test/metrics.test.ts)
+(cd server && npm test -- test/plugins.test.ts test/plugin-instance.test.ts test/plugin-runtime-scheduler.test.ts test/plugin-sdk5.test.ts test/plugin-sdk-v6.test.ts)
+(cd server && npm test -- test/agent-history.test.ts test/inventory-queries.test.ts test/bridges.test.ts test/bridge-policy.test.ts)
+(cd client && npm test -- src/App.test.tsx src/api/client.test.ts src/hooks/useSessionActive.test.tsx src/hooks/usePanelData.test.tsx)
+(cd client && npm test -- src/components/ServersView src/components/servers/serverList.test.ts src/components/UptimeView.test.tsx)
+(cd client && npm test -- src/components/PluginsView.test.tsx src/components/PluginWorkspaceView.test.tsx)
+```
+
+Для сверки [стартового снимка](plugins.md#официальный-каталог) с конкретной копией репозитория плагинов задайте путь к её `catalog.json`. В этой копии должен быть и соответствующий бандл `plugins/sirena/server.mjs`. Если переменная не задана, тесты ищут соседний каталог `../dementia-plugins` относительно корня панели. При отсутствии этих файлов сверка снимка пропускается, а тесты Сирены используют закреплённый пакет расширений.
+
+```bash
+(cd server && OFFICIAL_CATALOG_FILE=/path/to/velafall-plugins/catalog.json npm test -- test/plugins.test.ts test/sirena-runtime.test.ts)
+```
+
+Один файл, фильтр по названию и необязательную проверку покрытия можно запустить в `server/`. Провайдер покрытия должен соответствовать установленной версии Vitest.
+
+```bash
+npm test -- test/provision-service.test.ts
+npm test -- -t "лимит клиентов"
+vitest_version=$(node -p "require('./node_modules/vitest/package.json').version")
+npm install --no-save "@vitest/coverage-v8@$vitest_version"
+npm test -- --coverage --coverage.provider=v8 --coverage.include='src/**'
+```
 
 ## Что где проверяется
+
+### Клиент (`client/src`)
+
+| Файл | Что покрывает |
+|---|---|
+| `App.test.tsx`, `api/client.test.ts`, `hooks/useSessionActive.test.tsx` | Ссылки и роли, выход во время записи, повторный вход тем же и другим пользователем, поздний ответ 401, сохранение формы при обновлении профиля |
+| `hooks/usePanelData.test.tsx` | Слияние сигналов во время чтения, приоритет полного опроса, частичный отказ, повтор и изоляция очередей разных сессий |
+| `components/ServersView.test.tsx`, `components/ServersView.bulk.test.tsx`, `components/servers/serverList.test.ts` | Реестр и фильтры, повтор неудачных операций, прокрутка при переходе между списком и карточкой на телефоне |
+| `components/PluginsView.test.tsx`, `components/PluginWorkspaceView.test.tsx` | Подтверждение прав, задержка ответа с историей версий, состояние модуля при обновлении, отказ чтения Docker на отдельной ноде и повтор |
+| `components/UptimeView.test.tsx` | Порядок ответов GET и записи, добавление без дублей, сохранение настроек до первой загрузки, удаление во время проверки, возобновление опроса и снятие таймера |
+
+При проверке в браузере используйте временную панель с тестовыми данными. На широком и узком экранах пройдите из сводки в серверы, каталог и мониторинг, откройте прямую ссылку и вернитесь кнопкой браузера. На телефоне прокрутите длинный список и откройте карточку. Проверьте начало карточки, восстановление позиции при возврате и отсутствие прокрутки при фоновом GET. В сети браузера проверьте, что при открытии каталога нет повторного чтения уже полученного `/api/plugins` и что опрос закрытого раздела прекращается.
+
+### Сервер (`server/test`)
 
 | Файл | Что покрывает |
 |---|---|
@@ -47,7 +87,14 @@ npx vitest run --coverage --coverage.provider=v8 --coverage.include='src/**'
 | `auth.test.ts`, `admin-auth-settings.test.ts`, `login-lockout.test.ts`, `auth-login-limits.test.ts` | Вход, сессии, смена пароля, блокировки, настройки панели и подписки |
 | `admin-servers.test.ts` | Админ-API серверов и клиентов: валидация, отсутствие секретов, удаление, конфиги/QR, импорт ключей Amnezia |
 | `rustdesk.test.ts` | Универсальные хуки runtime-плагина на примере контракта RustDesk: резервированные порты, бейджи ноды, блокировка удаления плагина и teardown ноды |
-| `plugin-runtime-scheduler.test.ts` | `Plugin SDK scheduleInterval`: async-задача одного интервала не запускается повторно, пока предыдущая ещё выполняется |
+| `scheduler.test.ts`, `extension-scheduler.test.ts` | Отсчёт от запуска и от завершения, пауза и возобновление, ошибки, параллелизм опроса нод и независимая проверка лимитов |
+| `shutdown.test.ts`, `shutdown-runtime.test.ts` | Отказ новым запросам keep-alive, ожидание старта, чтений, очередей и выгрузки плагинов, повторный сигнал и общий срок остановки |
+| `plugins.test.ts`, `plugin-sdk5.test.ts`, `plugin-sdk-v6.test.ts` | Стартовый каталог, установка и удаление, проверка манифеста, разрешения и работа SDK |
+| `plugin-instance.test.ts`, `plugin-runtime-scheduler.test.ts` | Ошибка закрытия хранилища, запрет наложения запусков одного интервала, ожидание текущей задачи при выгрузке |
+| `inventory-queries.test.ts`, `agent-history.test.ts` | Число запросов к БД при чтении реестра, закреплённых манифестов и истории команд агентов |
+| `uptime.test.ts` | Проверки HTTP, TCP и DNS, история, изменение цели в ходе проверки и публичная статус-страница |
+| `server-metrics.test.ts`, `metrics.test.ts` | Разбор данных SSH, агрегаты и прореживание истории, прогноз и экспорт Prometheus |
+| `bridge-policy.test.ts` | Назначение портов, откат привязок и границы расчёта потребности в мосте |
 | `helpers/vless-runtime.ts` | Docker-e2e загружает настоящий `server.mjs` официального `vless-reality`; unit-тесты ядра используют `PluginRuntime.registerTestProtocolProvider` |
 | `provision-service.test.ts` | `ProvisionService` с подменой SSH: синхронизация, применение, установка, опрос, TOFU, разбор вывода сканирования, подключение установленного AWG |
 | `federation-owner.test.ts`, `api-federation.test.ts`, `federation.test.ts` | Сторона владельца нод: изоляция партнёров, лимиты, приостановка, журнал, ограничения частоты |
@@ -88,8 +135,7 @@ npx vitest run --coverage --coverage.provider=v8 --coverage.include='src/**'
 | `check-host.ts` → `provider`, `installProviderStub`, `stubNodeResponder` | Подмена check-host.net (узлы, ответы http/tcp/udp, недошедшие запросы) и SSH-ответов заглушки: в журнал ноды попадают обращения узлов из `provider.reach` |
 | `migration-cli.ts` → `runCli`, `newDataDir`, `readDb` | CLI переноса (`src/cli/migration.ts`) отдельным процессом на собственном каталоге данных; строки `@@ключ=значение` разбираются в `values` |
 
-`test-app.ts` собирает те же роутеры и тот же `errorHandler`/`securityHeaders`, что `src/index.ts`; всё, что живёт только в
-`index.ts` (WebSocket, HTTPS на одном порту, фоновые циклы), проверяется через `startPanel`.
+`test-app.ts` вызывает ту же фабрику `createPanelApp` из `src/app.ts`, что и `src/index.ts`. В тесте без SPA проверка активного HTTPS возвращает `false`. Транспорт HTTP и HTTPS на одном порту и запуск всей службы проверяйте через `startPanel`. Для локального теста WSS с агентом используется общий `createWebSockets` из `src/websockets.ts`.
 
 ## Правила для новых тестов
 
@@ -106,6 +152,7 @@ npx vitest run --coverage --coverage.provider=v8 --coverage.include='src/**'
    не `sleep`.
 7. Новая функция или правка поведения — тест и строка в нужном документе (`docs/`), а при новом правиле — пункт в
    `AGENTS.md`.
+8. В сценариях с локальным HTTP-сервером запускайте длинные проверки shell асинхронно через `promisify(execFile)`, как в `bridges.test.ts` и `plugins.test.ts`. Синхронное ожидание блокирует обработку keep-alive. Подставляйте тестовые утилиты через временный `PATH`, проверяйте ожидаемый код выхода и отличайте его от ошибки запуска процесса.
 
 ## Реальные ноды в Docker
 
@@ -164,4 +211,16 @@ docker run --rm -v "$PWD:/src:ro" node:24-alpine sh -c \
 
 ## Агент
 
-Исходники, Go-тесты и Windows-проверки агента перенесены в отдельный репозиторий [velafall-agent](https://github.com/ghostoftheeleven/velafall-agent). Тест `agent-integration` на одноразовой Ubuntu VM GitHub Actions загружает проверенную сборку из официального релиза `velafall-agent` (в `data/agent/<version>/`) и проверяет установку, запуск службы systemd от `velafall-agent`, переход к управлению с сохранением регистрации, локальное разрешение службы systemd и выполнение заданий. Тесты `agent-assets`, `agent-conversion`, `agent-jobs` и `AgentManagementPanel` проверяют кэширование/проверку релизов агента, очередь, канал WSS и интерфейс администратора. Перед тестами сервера и клиента запускайте `npm ci` в соответствующем каталоге с включёнными сценариями установки для [подготовки расширений](plugins.md#исходники-расширений-vpn).
+Исходники, Go-тесты и Windows-проверки агента находятся в [velafall-agent](https://github.com/ghostoftheeleven/velafall-agent). В панели `server/test/agent-integration.test.ts` разделяет два сценария.
+
+**Локальный протокол на Linux.** Для проверки регистрации, метрик и смены интервала через WSS нужны OpenSSL и исполняемый файл агента для архитектуры хоста. Тест использует временный каталог, сертификат и локальный HTTPS-сервер. Собственную сборку можно проверить из `server/`.
+
+```bash
+VELAFALL_TEST_AGENT_BINARY=/path/to/velafall-agent npm test -- test/agent-integration.test.ts -t 'реальный Go-агент'
+```
+
+`VELAFALL_TEST_AGENT_BINARY` действует только в этом сценарии. Локальная сборка получает приглашение без загрузки установщиков из релиза. Если переменная не задана, тест ищет файл через `agentFilePath` в тестовом каталоге данных и при его отсутствии пропускается. Явно заданный отсутствующий файл приводит к ошибке.
+
+**Установка службы в CI.** Сценарий systemd выполняется только на одноразовой Ubuntu VM при `VELAFALL_TEST_RUNNER=github-hosted` и `TEST_AGENT_SYSTEMD=1`. Он получает проверенные файлы официального релиза через `ensureAgentAssets`, проверяет запуск от пользователя `velafall-agent`, переход к управлению с сохранением регистрации, локальное разрешение службы и выполнение заданий.
+
+`agent-assets.test.ts`, `agent-conversion.test.ts`, `agent-jobs.test.ts` и `AgentManagementPanel.test.tsx` покрывают кэш релизов, перевод сервера на агент, очередь, канал WSS и интерфейс администратора.

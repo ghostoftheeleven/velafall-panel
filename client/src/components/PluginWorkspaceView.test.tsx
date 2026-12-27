@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
-import type { CatalogPluginItem } from '../types';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import type { CatalogPluginItem, Server, ServerPluginInstanceInfo } from '../types';
 import { FeedbackProvider } from './ui/Feedback';
 import { PluginWorkspaceView } from './PluginWorkspaceView';
 import { api } from '../api';
@@ -9,6 +9,27 @@ import { api } from '../api';
 vi.mock('/plugin-assets/sirena/client.mjs?v=2.2.0', () => ({
   mount: (el: HTMLElement, ctx: { section: string; sectionParent: string }) => {
     el.textContent = [ctx.section, ctx.sectionParent].join('/');
+  },
+}));
+
+interface RuntimeContext {
+  servers: Server[];
+  getServers(): Server[];
+  onOpenServer(id: number): void;
+  onInstallServer(server: Server): void;
+  onEditParams(server: Server): void;
+  onNavigateSection(section: string): void;
+  onChanged(): void;
+}
+
+const runtime = vi.hoisted(() => ({
+  mount: vi.fn<(element: HTMLElement, context: RuntimeContext) => () => void>(),
+  unmount: vi.fn(),
+}));
+vi.mock('/plugin-assets/demo-runtime/client.mjs?v=1.0.0', () => ({ mount: runtime.mount }));
+vi.mock('/plugin-assets/demo-runtime/client.mjs?v=1.1.0', () => ({
+  mount: (el: HTMLElement, ctx: { version: string }) => {
+    el.textContent = 'Установлена версия ' + ctx.version;
   },
 }));
 
@@ -22,6 +43,9 @@ vi.mock('../api', () => ({
     }),
     getServerPlugins: vi.fn().mockResolvedValue([]),
     installServerPlugin: vi.fn(),
+    checkServerPlugin: vi.fn(),
+    updateServerPlugin: vi.fn(),
+    removeServerPlugin: vi.fn(),
     getSubscriptionSettings: vi.fn(),
     updateSubscriptionSettings: vi.fn(),
     refreshDirectCountries: vi.fn(),
@@ -74,34 +98,21 @@ const subscriptionSettingsPayload: Awaited<ReturnType<typeof api.getSubscription
   },
 };
 
+function workspaceProps(overrides: Partial<React.ComponentProps<typeof PluginWorkspaceView>> = {}) {
+  return {
+    plugin: awgPlugin, activeSection: 'updates', servers: [], bridges: [], subscribers: [],
+    publicUrl: null, subscriptionBase: null,
+    onSelectSection: vi.fn(), onOpenCatalog: vi.fn(), onOpenServer: vi.fn(),
+    onSubscriptionUrlChange: vi.fn(), onChanged: vi.fn(), onAddSubscriber: vi.fn(),
+    onEditSubscriber: vi.fn(), onShowSubscription: vi.fn(), onSubscriberUpdated: vi.fn(),
+    onSubscriberDeleted: vi.fn(), ...overrides,
+  };
+}
+
 function renderWorkspace(overrides: Partial<React.ComponentProps<typeof PluginWorkspaceView>> = {}) {
-  const onSelectSection = vi.fn();
-  const onOpenCatalog = vi.fn();
-  render(
-    <FeedbackProvider>
-      <PluginWorkspaceView
-        plugin={awgPlugin}
-        activeSection="updates"
-        servers={[]}
-        bridges={[]}
-        subscribers={[]}
-        publicUrl={null}
-        subscriptionBase={null}
-        onSelectSection={onSelectSection}
-        onOpenCatalog={onOpenCatalog}
-        onOpenServer={vi.fn()}
-        onSubscriptionUrlChange={vi.fn()}
-        onChanged={vi.fn()}
-        onAddSubscriber={vi.fn()}
-        onEditSubscriber={vi.fn()}
-        onShowSubscription={vi.fn()}
-        onSubscriberUpdated={vi.fn()}
-        onSubscriberDeleted={vi.fn()}
-        {...overrides}
-      />
-    </FeedbackProvider>,
-  );
-  return { onSelectSection, onOpenCatalog };
+  const props = workspaceProps(overrides);
+  render(<FeedbackProvider><PluginWorkspaceView {...props} /></FeedbackProvider>);
+  return props;
 }
 
 describe('PluginWorkspaceView', () => {
@@ -137,25 +148,7 @@ describe('PluginWorkspaceView', () => {
 
   it('сохраняет черновик оформления подписки при переходе в другой раздел плагина и обратно', async () => {
     vi.mocked(api.getSubscriptionSettings).mockReset().mockResolvedValue(subscriptionSettingsPayload);
-    const props: React.ComponentProps<typeof PluginWorkspaceView> = {
-      plugin: awgPlugin,
-      activeSection: 'updates',
-      servers: [],
-      bridges: [],
-      subscribers: [],
-      publicUrl: null,
-      subscriptionBase: null,
-      onSelectSection: vi.fn(),
-      onOpenCatalog: vi.fn(),
-      onOpenServer: vi.fn(),
-      onSubscriptionUrlChange: vi.fn(),
-      onChanged: vi.fn(),
-      onAddSubscriber: vi.fn(),
-      onEditSubscriber: vi.fn(),
-      onShowSubscription: vi.fn(),
-      onSubscriberUpdated: vi.fn(),
-      onSubscriberDeleted: vi.fn(),
-    };
+    const props = workspaceProps();
     const Harness = () => {
       const [section, setSection] = useState('updates');
       return <PluginWorkspaceView {...props} activeSection={section} onSelectSection={setSection} />;
@@ -195,6 +188,15 @@ describe('раздел нод AmneziaWG (внешний клиентский б�
 });
 
 describe('ExternalPluginMount', () => {
+  const plugin: CatalogPluginItem = {
+    ...awgPlugin, id: 'demo-runtime', kind: 'runtime', has_client_bundle: true,
+    menu: [{ id: 'main', label: 'Обзор' }, { id: 'logs', label: 'Журнал' }],
+  };
+  beforeEach(() => {
+    runtime.mount.mockReset();
+    runtime.unmount.mockClear();
+  });
+
   it.each([
     ['admin', 'fail2ban', 'manage', 'fail2ban'],
     ['operator', 'entities', 'events', 'entities'],
@@ -222,70 +224,197 @@ describe('ExternalPluginMount', () => {
     expect(await screen.findByText(section + '/' + parent)).toBeVisible();
   });
 
-  it('не перемонтирует плагин при обновлении списка servers', async () => {
-    const runtimePlugin: CatalogPluginItem = {
-      ...awgPlugin,
-      id: 'demo-runtime',
-      kind: 'runtime',
-      has_client_bundle: true,
-    };
-    const server = {
-      id: 1, name: 'n1', host: '1.2.3.4', protocol: 'awg', status: 'online', remote_panel_id: null,
-    } as any;
-
-    const props: React.ComponentProps<typeof PluginWorkspaceView> = {
-      plugin: runtimePlugin,
-      activeSection: 'main',
-      servers: [server],
-      bridges: [],
-      subscribers: [],
-      publicUrl: null,
-      subscriptionBase: null,
-      onSelectSection: vi.fn(),
-      onOpenCatalog: vi.fn(),
-      onOpenServer: vi.fn(),
-      onSubscriptionUrlChange: vi.fn(),
-      onChanged: vi.fn(),
-      onAddSubscriber: vi.fn(),
-      onEditSubscriber: vi.fn(),
-      onShowSubscription: vi.fn(),
-      onSubscriberUpdated: vi.fn(),
-      onSubscriberDeleted: vi.fn(),
-    };
-
-    const { container, rerender } = render(
-      <FeedbackProvider>
-        <PluginWorkspaceView {...props} />
-      </FeedbackProvider>,
+  it('сохраняет черновик при обновлении каталога и заменяет модуль после установки новой версии', async () => {
+    runtime.mount.mockImplementation((element) => {
+      const input = document.createElement('input');
+      input.setAttribute('aria-label', 'Черновик');
+      element.append(input);
+      return runtime.unmount;
+    });
+    const props = workspaceProps({ activeSection: 'main' });
+    const view = (item: CatalogPluginItem) => (
+      <FeedbackProvider><PluginWorkspaceView {...props} plugin={item} /></FeedbackProvider>
     );
+    const { rerender } = render(view(plugin));
+    const draft = await screen.findByLabelText('Черновик');
+    fireEvent.change(draft, { target: { value: 'Сохранить позже' } });
 
-    // В тестовой среде import() клиентского бандла завершается ошибкой — ждём её появления
-    await screen.findByText(/Ошибка загрузки модуля плагина/);
+    const available = { ...plugin, version: '1.1.0', update_available: true };
+    rerender(view(available));
+    expect(runtime.unmount).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Черновик')).toHaveValue('Сохранить позже');
 
-    const hostDiv = container.querySelector<HTMLDivElement>('.runtime-view')!;
-    expect(hostDiv).toBeTruthy();
-    hostDiv.innerHTML = '<span data-testid="marker">marker</span>';
+    rerender(view({ ...available, installed_version: '1.1.0', update_available: false }));
+    expect(await screen.findByText('Установлена версия 1.1.0')).toBeVisible();
+    expect(runtime.unmount).toHaveBeenCalledOnce();
+    expect(draft).not.toBeInTheDocument();
+  });
 
-    // Обновление данных панели (новый массив servers) не должно перемонтировать плагин:
-    // при перемонтировании cleanup эффекта очистил бы innerHTML хост-элемента
-    rerender(
-      <FeedbackProvider>
-        <PluginWorkspaceView {...props} servers={[server, { ...server, id: 2, name: 'n2' }]} />
-      </FeedbackProvider>,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    expect(hostDiv.innerHTML).toContain('marker');
+  it('обновляет доступ к данным и действиям без перемонтирования, освобождает модуль при смене раздела и выходе', async () => {
+    runtime.mount.mockImplementation((element) => {
+      element.textContent = 'Плагин работает';
+      return runtime.unmount;
+    });
+    const server = { id: 1, name: 'n1' } as Server;
+    const first = workspaceProps({ plugin, activeSection: 'main', servers: [server] });
+    const next = workspaceProps({ plugin, activeSection: 'main', servers: [server, { ...server, id: 2 }],
+      onEditParams: vi.fn(), onInstallServer: vi.fn() });
+    const { rerender, unmount } = render(<FeedbackProvider><PluginWorkspaceView {...first} /></FeedbackProvider>);
+    expect(await screen.findByText('Плагин работает')).toBeVisible();
+    const ctx = runtime.mount.mock.calls[0][1];
+    expect(ctx).toMatchObject({ pluginId: 'demo-runtime', apiBase: '/api/p/demo-runtime', version: '1.0.0' });
+    rerender(<FeedbackProvider><PluginWorkspaceView {...next} /></FeedbackProvider>);
+    expect(runtime.mount).toHaveBeenCalledTimes(1);
+    expect(runtime.unmount).not.toHaveBeenCalled();
+    expect(ctx.servers).toBe(first.servers);
+    expect(ctx.getServers()).toBe(next.servers);
+    ctx.onOpenServer(2);
+    ctx.onEditParams(server);
+    ctx.onInstallServer(server);
+    ctx.onNavigateSection('logs');
+    ctx.onChanged();
+    expect(first.onOpenServer).not.toHaveBeenCalled();
+    expect(first.onChanged).not.toHaveBeenCalled();
+    expect(next.onOpenServer).toHaveBeenCalledWith(2);
+    expect(next.onEditParams).toHaveBeenCalledWith(server);
+    expect(next.onInstallServer).toHaveBeenCalledWith(server);
+    expect(next.onSelectSection).toHaveBeenCalledWith('logs');
+    expect(next.onChanged).toHaveBeenCalledOnce();
+    rerender(<FeedbackProvider><PluginWorkspaceView {...next} activeSection="logs" /></FeedbackProvider>);
+    await waitFor(() => expect(runtime.mount).toHaveBeenCalledTimes(2));
+    expect(runtime.mount.mock.calls[1][1]).toMatchObject({ section: 'logs', sectionParent: 'logs' });
+    expect(runtime.unmount).toHaveBeenCalledOnce();
+    unmount();
+    expect(runtime.unmount).toHaveBeenCalledTimes(2);
   });
 });
 
+const dockerPlugin: CatalogPluginItem = {
+  ...awgPlugin, id: 'privatebin', name: 'PrivateBin', kind: 'docker-service', docker: { image: 'privatebin:1' },
+};
+const dockerInstance: ServerPluginInstanceInfo = {
+  plugin_id: 'privatebin', name: 'PrivateBin', version: '1.0.5', short_description: '', container_name: 'docker',
+  published_port: 18010, status: 'running', last_error: null, outputs: [],
+};
+const localServer = { id: 7, name: 'edge', remote_panel_id: null, host: 'edge.example' } as Server;
+
+it('отличает ошибку чтения Docker от отсутствия установки и повторно читает только недоступную ноду', async () => {
+  const getInstances = vi.mocked(api.getServerPlugins).mockClear();
+  let finish!: (items: ServerPluginInstanceInfo[]) => void;
+  getInstances.mockRejectedValueOnce(new Error('Нет связи с edge'))
+    .mockResolvedValueOnce([dockerInstance])
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  vi.mocked(api.checkServerPlugin).mockResolvedValueOnce({ ...dockerInstance, status: 'stopped' });
+  vi.mocked(api.installServerPlugin).mockClear();
+  renderWorkspace({ plugin: dockerPlugin, servers: [
+    localServer, { ...localServer, id: 8, name: 'edge-2' }, { ...localServer, id: 9, remote_panel_id: 2 },
+  ] });
+
+  expect(await screen.findByText('Работает')).toBeVisible();
+  expect(screen.queryByText('Не установлен')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Установить' })).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('Нет связи с edge');
+  expect(screen.getAllByTitle('Проверить статус')).toHaveLength(1);
+  fireEvent.click(screen.getByTitle('Проверить статус'));
+  expect(await screen.findByText('Остановлен')).toBeVisible();
+  expect(api.checkServerPlugin).toHaveBeenCalledWith(8, 'privatebin');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+  expect(screen.getByRole('status')).toHaveTextContent('Загрузка состояния');
+  expect(screen.queryByText('Не установлен')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Установить' })).toBeNull();
+  expect(screen.getAllByTitle('Удалить с сервера')).toHaveLength(1);
+  expect(getInstances.mock.calls).toEqual([[7], [8], [7]]);
+  await act(async () => { finish([dockerInstance]); });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Работает')).toBeVisible();
+  expect(screen.getByText('Остановлен')).toBeVisible();
+  expect(api.installServerPlugin).not.toHaveBeenCalled();
+});
+
+it('оставляет соседнюю ноду доступной при ожидании и отбрасывает поздний отказ прежней карточки Docker', async () => {
+  let fail!: (reason: Error) => void;
+  const getInstances = vi.mocked(api.getServerPlugins).mockClear()
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockResolvedValueOnce([dockerInstance])
+    .mockResolvedValueOnce([{ ...dockerInstance, status: 'stopped' }]);
+  const neighbor = { ...localServer, id: 8, name: 'edge-2' };
+  const props = workspaceProps({ plugin: dockerPlugin });
+  const view = (servers: Server[]) => <FeedbackProvider>
+    <PluginWorkspaceView {...props} servers={servers} />
+  </FeedbackProvider>;
+  const { rerender } = render(view([localServer, neighbor]));
+  expect(await screen.findByText('Работает')).toBeVisible();
+  expect(screen.getByTitle('Проверить статус')).toBeEnabled();
+  expect(screen.queryByText('Не установлен')).toBeNull();
+  rerender(view([neighbor]));
+  rerender(view([{ ...localServer, name: 'edge-new' }, { ...neighbor }]));
+  expect(await screen.findByText('Остановлен')).toBeVisible();
+  await act(async () => { fail(new Error('Старый отказ')); });
+  expect(getInstances.mock.calls).toEqual([[7], [8], [7]]);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Остановлен')).toBeVisible();
+  expect(screen.getByText('Работает')).toBeVisible();
+});
+
+it.each([true, false])('разрешает установку только после успешного пустого ответа с учётом роли, readOnly=%s', async readOnly => {
+  vi.mocked(api.getServerPlugins).mockClear().mockRejectedValueOnce(new Error()).mockResolvedValueOnce([]);
+  renderWorkspace({ plugin: dockerPlugin, servers: [localServer], readOnly });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить состояние');
+  expect(screen.queryByRole('button', { name: 'Установить' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+  expect(await screen.findByText('Не установлен')).toBeVisible();
+  expect(Boolean(screen.queryByRole('button', { name: 'Установить' }))).toBe(!readOnly);
+});
+
+it('не предлагает команды при незнакомом статусе Docker и позволяет повторить чтение', async () => {
+  vi.mocked(api.getServerPlugins)
+    .mockResolvedValueOnce([{ ...dockerInstance, status: 'pending' } as unknown as ServerPluginInstanceInfo])
+    .mockResolvedValueOnce([dockerInstance]);
+  renderWorkspace({ plugin: dockerPlugin, servers: [localServer] });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Неизвестный статус');
+  expect(screen.queryByRole('button', { name: 'Установить' })).toBeNull();
+  expect(screen.queryByTitle('Удалить с сервера')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+  expect(await screen.findByText('Работает')).toBeVisible();
+});
+
+it('учитывает занятость каждого сервера при параллельных проверках Docker', async () => {
+  vi.mocked(api.getServerPlugins).mockResolvedValueOnce([dockerInstance]).mockResolvedValueOnce([dockerInstance]);
+  let finish!: (value: ServerPluginInstanceInfo) => void;
+  vi.mocked(api.checkServerPlugin)
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ ...dockerInstance, status: 'stopped' });
+  renderWorkspace({ plugin: dockerPlugin, servers: [localServer, { ...localServer, id: 8, name: 'edge-2' }] });
+  const [first, second] = await screen.findAllByTitle('Проверить статус');
+  fireEvent.click(first);
+  fireEvent.click(second);
+  expect(await screen.findByText('Остановлен')).toBeVisible();
+  expect(second).toBeEnabled();
+  expect(first).toBeDisabled();
+  finish({ ...dockerInstance, status: 'missing' });
+  expect(await screen.findByText('Контейнер не найден')).toBeVisible();
+  expect(first).toBeEnabled();
+});
+
+it('не обновляет и не удаляет Docker-сервис при отказе от подтверждения', async () => {
+  vi.mocked(api.getServerPlugins).mockResolvedValueOnce([dockerInstance]);
+  renderWorkspace({ plugin: dockerPlugin, servers: [localServer] });
+  for (const title of ['Обновить образ и пересоздать контейнер', 'Удалить с сервера']) {
+    fireEvent.click(await screen.findByTitle(title));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  }
+  expect(api.updateServerPlugin).not.toHaveBeenCalled();
+  expect(api.removeServerPlugin).not.toHaveBeenCalled();
+  expect(screen.getByText('Работает')).toBeVisible();
+});
+
 it('сохраняет выбранный порт у работающего Docker-сервиса', async () => {
-  const item = {plugin_id:'privatebin',name:'PrivateBin',version:'1.0.5',short_description:'',container_name:'docker',
-    published_port:18010,status:'running' as const,last_error:null,outputs:[]};
-  vi.mocked(api.getServerPlugins).mockResolvedValueOnce([item]);
-  vi.mocked(api.installServerPlugin).mockResolvedValueOnce({...item,published_port:18011});
-  renderWorkspace({plugin:{...awgPlugin,id:'privatebin',name:'PrivateBin',kind:'docker-service',docker:{image:'privatebin:1'}},
-    activeSection:'main',servers:[{id:7,name:'edge',remote_panel_id:null,host:'edge.example'} as import('../types').Server]});
+  vi.mocked(api.getServerPlugins).mockResolvedValueOnce([dockerInstance]);
+  vi.mocked(api.installServerPlugin).mockResolvedValueOnce({ ...dockerInstance, published_port: 18011 });
+  renderWorkspace({ plugin: dockerPlugin, activeSection: 'main', servers: [localServer] });
   const field = await screen.findByLabelText('Порт на сервере');
   expect(field).toHaveValue(18010);
   fireEvent.change(field,{target:{value:'18011'}});

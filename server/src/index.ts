@@ -1,71 +1,26 @@
-import { scheduleExtensionTasks } from './extensions/vpn/scheduler.js';
 import { interruptSyncJobs } from './services/sync-jobs.js';
-import { trackActivity, hasActivity } from './services/activity.js';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import fs from 'node:fs';
-import type { TLSSocket } from 'node:tls';
-import express, { Request } from 'express';
-import { WebSocketServer, WebSocket } from 'ws';
 import { initDatabase, db } from './db/index.js';
-import { AuthService, type SessionUser } from './services/auth.service.js';
-import { requireAuth } from './middleware/auth.middleware.js';
-import { loginIpLimiter, loginUserLimiter, migrationCodeLimiter, reauthLimiter, subscriptionIpLimiter } from './middleware/rate-limit.js';
-import { authRouter } from './routes/auth.js';
+import { AuthService } from './services/auth.service.js';
 import { AgentJobs } from './services/agent-jobs.js';
 import { resolveAgentTarget } from './services/agent-management.js';
-import { agentRouter, hostsRouter } from './routes/agents.js';
-import { serversRouter } from './routes/servers.js';
-import { clientsRouter } from './routes/clients.js';
-import { subscribersRouter } from './routes/subscribers.js';
-import { subscriptionRouter } from './routes/subscription.js';
-import { securityRouter } from './routes/security.js';
-import { settingsRouter } from './routes/settings.js';
-import { subscriptionSettingsRouter } from './routes/subscription-settings.js';
-import { federationRouter, cleanupFederationLimits } from './routes/federation.js';
-import { partnersRouter } from './routes/partners.js';
-import { remotePanelsRouter } from './routes/remote-panels.js';
-import { versionRouter } from './routes/version.js';
-import { migrationRouter } from './routes/migration.js';
-import { probesRouter } from './routes/probes.js';
-import { bridgesRouter } from './routes/bridges.js';
-import { eventsRouter } from './routes/events.js';
-import { overviewRouter } from './routes/overview.js';
-import { telegramRouter } from './routes/telegram.js';
-import { notificationsRouter } from './routes/notifications.js';
-import { apiKeysRouter } from './routes/api-keys.js';
-import { backupsRouter } from './routes/backups.js';
-import { nodeUpdatesRouter } from './routes/node-updates.js';
-import { providersRouter } from './routes/providers.js';
-import { uptimeRouter } from './routes/uptime.js';
-import { metricsRouter } from './routes/metrics.js';
-import { UptimeService } from './services/uptime.service.js';
-import { registerPublicStatusRoutes } from './services/status-page.js';
-import { pluginsRouter } from './routes/plugins.js';
-import { PluginService } from './services/plugin.service.js';
 import { PluginRuntime } from './services/plugin-runtime.service.js';
-import { ProviderService } from './services/provider.service.js';
 import { BackupService } from './services/backup.service.js';
 import { LiveService } from './services/live.service.js';
-import { EventService } from './services/event.service.js';
-import { serveSpa } from './middleware/static-cache.js';
-import { migrationGuard, subscriptionFreeze } from './middleware/migration-guard.js';
 import { MigrationService } from './services/migration.service.js';
 import { PANEL_VERSION } from './services/version.service.js';
-import { ProvisionService, waitForActiveOperations } from './services/provision.service.js';
-import { CdnService } from './services/cdn.service.js';
-import { PanelAddressService } from './services/panel-address.service.js';
-import { SslService, http01Challenges } from './services/ssl.service.js';
-import { errorHandler } from './middleware/error-handler.js';
-import { jsonBody } from './middleware/json-body.js';
-import { securityHeaders } from './middleware/security-headers.js';
-import { cloudflareClientIp } from './middleware/cloudflare.js';
+import { ProvisionService } from './services/provision.service.js';
+import { SslService } from './services/ssl.service.js';
 import { CloudflarePanelService } from './services/cloudflare-panel.service.js';
 import { PanelIngressService } from './services/panel-ingress.service.js';
-import { httpsRedirectLocation } from './utils/net.js';
-import { HttpError } from './utils/http.js';
+import { createPanelApp } from './app.js';
+import { createWebSockets } from './websockets.js';
+import { startBackgroundTasks } from './background.js';
+import { PanelLifetime } from './shutdown.js';
 
 process.on('unhandledRejection', (reason) => {
   console.error('[FATAL?] Необработанное отклонение промиса:', reason);
@@ -82,145 +37,21 @@ if (!MigrationService.isBackgroundPaused()) {
 // Ensure initial admin exists (пароль никогда не пишется в лог, кроме сгенерированного один раз)
 AuthService.ensureDefaultAdmin(process.env.PANEL_USER, process.env.PANEL_PASSWORD);
 
-const app = express();
-app.disable('x-powered-by');
-if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY);
-
-const isEncrypted = (req: Request) => Boolean((req.socket as TLSSocket).encrypted);
-
-app.use(securityHeaders);
-app.use(cloudflareClientIp);
-
-// Let's Encrypt HTTP-01 challenge responder (когда панель сама слушает 80 порт)
-app.get('/.well-known/acme-challenge/:token', (req, res) => {
-  const keyAuth = http01Challenges.get(req.params.token);
-  if (keyAuth) {
-    res.type('text/plain').send(keyAuth);
-  } else {
-    res.status(404).send('Challenge not found');
-  }
-});
-
-// Public Subscription Endpoint — доступен и по HTTP, чтобы выданные ранее ссылки не ломались после включения HTTPS.
-// У перенесённой на другой сервер панели ссылки перенаправляются на новый адрес
-app.use('/sub', subscriptionFreeze, subscriptionRouter);
-
-// При включённом HTTPS остальные запросы по обычному HTTP перенаправляются на HTTPS
-app.use((req, res, next) => {
-  if (!SslService.isActive() || isEncrypted(req)) return next();
-  // Проверка запуска (install.sh опрашивает http://127.0.0.1:порт) не раскрывает ничего, кроме статуса
-  if (req.path === '/api/health') return next();
-  if (req.path.startsWith('/api/')) {
-    return res.status(403).json({ error: 'Панель доступна только по HTTPS', https: true });
-  }
-  // Хост редиректа — домен сертификата, а не заголовок Host (его может подставить кто угодно)
-  const location = httpsRedirectLocation(req.headers.host, req.originalUrl, SslService.getStatus().domain);
-  if (!location) return res.status(403).type('text/plain').send('Панель доступна только по HTTPS');
-  res.redirect(302, location);
-});
-
-app.use(jsonBody);
-
-// Во время переноса на другой сервер изменения блокируются, после переноса панель заморожена
-app.use('/api', migrationGuard);
-app.use('/api/agent', agentRouter);
-
-// Любая успешная запись через API обновляет интерфейсы администраторов по WebSocket
-app.use('/api', LiveService.middleware);
-
-// Public Health Check
-app.get('/api/health', (_req, res) => {
-  res.json({
-    status: 'ok',
-    uptime: process.uptime(),
-    https: SslService.isActive(),
-    timestamp: new Date().toISOString(),
-  });
-});
-
-// Публичная статус-страница встроенного Uptime-мониторинга (доступна только если включена в настройках).
-// HTML и RSS регистрируются до раздачи SPA, чтобы /status не перехватывался fallback.
-registerPublicStatusRoutes(app);
-app.get('/api/uptime/public', (_req, res) => {
-  const status = UptimeService.getPublicStatus();
-  if (!status) return res.status(404).json({ error: 'Публичная статус-страница отключена' });
-  res.setHeader('Cache-Control', 'no-cache');
-  res.json(status);
-});
-
-// API для панелей партнёров (авторизация по партнёрскому токену, только HTTPS)
-app.use('/api/federation/v1', federationRouter);
-
-// Authentication routes (login, me, logout, change-password)
-app.use('/api/auth', authRouter);
-
-// Перенос панели на другой сервер (часть маршрутов — по коду переноса, остальные — для администратора)
-app.use('/api/migration', migrationRouter);
-
-// Клиентские ESM-бандлы установленных плагинов (same-origin для CSP, проверены SHA-256)
-app.get('/plugin-assets/:id/client.mjs', (req, res) => {
-  const filePath = PluginRuntime.getClientBundlePath(String(req.params.id));
-  if (!filePath) return res.status(404).type('text/plain').send('Plugin client bundle not found');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.type('application/javascript; charset=utf-8').sendFile(filePath);
-});
-
-// Protected Admin API Routes
-const protectedApi = express.Router();
-protectedApi.use(requireAuth);
-protectedApi.use('/hosts', hostsRouter);
-protectedApi.use('/servers', serversRouter);
-protectedApi.use('/subscribers', subscribersRouter);
-protectedApi.use('/security', securityRouter);
-protectedApi.use('/settings', settingsRouter);
-protectedApi.use('/subscription-settings', subscriptionSettingsRouter);
-protectedApi.use('/partners', partnersRouter);
-protectedApi.use('/remote-panels', remotePanelsRouter);
-protectedApi.use('/probes', probesRouter);
-protectedApi.use('/bridges', bridgesRouter);
-protectedApi.use('/events', eventsRouter);
-protectedApi.use('/overview', overviewRouter);
-protectedApi.use('/telegram', telegramRouter);
-protectedApi.use('/notifications', notificationsRouter);
-protectedApi.use('/api-keys', apiKeysRouter);
-protectedApi.use('/backups', backupsRouter);
-protectedApi.use('/node-updates', nodeUpdatesRouter);
-protectedApi.use('/providers', providersRouter);
-protectedApi.use('/uptime', uptimeRouter);
-protectedApi.use('/metrics', metricsRouter);
-protectedApi.use('/version', versionRouter);
-protectedApi.use('/plugins', pluginsRouter);
-protectedApi.use('/p', PluginRuntime.router());
-protectedApi.use('/', clientsRouter);
-app.use('/api', protectedApi);
-
-// Unknown API routes must not fall through to the SPA
-app.use('/api', (_req, res) => {
-  res.status(404).json({ error: 'Метод API не найден' });
-});
-
-// Serve frontend if built
 const clientDistCandidates = [
   path.resolve(process.cwd(), 'client/dist'),
   path.resolve(process.cwd(), '../client/dist'),
 ];
 const clientDistPath = clientDistCandidates.find((p) => fs.existsSync(p));
-if (clientDistPath) {
-  serveSpa(app, clientDistPath);
-}
-
-// JSON error handler (в т.ч. некорректный JSON в теле запроса)
-app.use(errorHandler);
-
-// ==============================================================================
-// HTTP и HTTPS на одном порту: первый байт 0x16 — TLS ClientHello
-// ==============================================================================
+const lifetime = new PanelLifetime();
+const app = lifetime.handle(createPanelApp(clientDistPath));
+const sockets = createWebSockets();
+const { handleUpgrade } = sockets;
 
 const httpServer = http.createServer(app);
 let httpsServer: https.Server | null = null;
 
 function loadTls(): void {
-  if (!SslService.hasCertificate()) return;
+  if (lifetime.stopped || !SslService.hasCertificate()) return;
   try {
     const { cert, key } = SslService.readCertificate();
     if (httpsServer) {
@@ -239,10 +70,12 @@ function loadTls(): void {
 SslService.onCertificateChanged(loadTls);
 
 const panelConnection = (socket: net.Socket) => {
+  if (lifetime.stopped) return socket.destroy();
   socket.on('error', () => socket.destroy());
   // Соединение, не приславшее ни байта, закрывается (дальше таймауты задают HTTP/HTTPS-серверы)
   socket.setTimeout(30000, () => socket.destroy());
   socket.once('data', (chunk) => {
+    if (lifetime.stopped) return socket.destroy();
     socket.setTimeout(0);
     socket.pause();
     socket.unshift(chunk);
@@ -254,260 +87,48 @@ const panelConnection = (socket: net.Socket) => {
 const mainServer = net.createServer(panelConnection);
 PanelIngressService.configure(() => net.createServer(panelConnection));
 
-// ==============================================================================
-// WebSocket: живые логи установки и сигнал «данные изменились» для интерфейса. Первое сообщение — {type: 'auth', token}.
-// ==============================================================================
-
-const MAX_PENDING_WS_AUTH = 50;
-let pendingWsAuth = 0;
-
-const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
-wss.on('error', (err) => console.error('[WS] Ошибка сервера:', err));
-
-function handleUpgrade(req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) {
-  const pathname = (req.url || '').split('?')[0];
-  const encrypted = Boolean((socket as TLSSocket).encrypted);
-  if (pathname === '/api/agent/ws') {
-    AgentJobs.upgrade(req, socket, head);
-    return;
-  }
-  if (pathname !== '/ws' || (SslService.isActive() && !encrypted)) {
-    socket.destroy();
-    return;
-  }
-  if (pendingWsAuth >= MAX_PENDING_WS_AUTH) {
-    socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
-    return;
-  }
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
-}
 httpServer.on('upgrade', handleUpgrade);
 
-const send = (ws: WebSocket, payload: unknown) => {
-  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
-};
-
-wss.on('connection', (ws: WebSocket) => {
-  let user: SessionUser | null = null;
-  let sessionToken = '';
-  let authPending = true;
-  pendingWsAuth++;
-  const releasePendingAuth = () => {
-    if (!authPending) return;
-    authPending = false;
-    pendingWsAuth = Math.max(0, pendingWsAuth - 1);
-  };
-  /** Сессия по-прежнему действительна и принадлежит администратору (выход, отзыв, смена пароля — закрывают сокет) */
-  const sessionValid = () => AuthService.validateSession(sessionToken)?.role === 'admin';
-  // Некорректный фрейм не должен ронять процесс
-  ws.on('error', () => ws.terminate());
-  const authTimer = setTimeout(() => {
-    if (!user) ws.close(4401, 'auth timeout');
-  }, 10000);
-  ws.on('close', () => {
-    clearTimeout(authTimer);
-    releasePendingAuth();
-  });
-
-  ws.on('message', async (data) => {
-    let msg: any;
-    try {
-      msg = JSON.parse(data.toString());
-    } catch {
-      return send(ws, { type: 'error', message: 'Некорректное сообщение' });
-    }
-
-    if (!user) {
-      if (msg?.type === 'auth' && typeof msg.token === 'string') {
-        user = AuthService.validateSession(msg.token);
-        // Установка нод меняет панель и ноды: WebSocket доступен только администратору (согласовано с sessionValid)
-        if (user?.role !== 'admin') user = null;
-      }
-      if (!user) {
-        send(ws, { type: 'error', message: 'Необходима авторизация' });
-        return ws.close(4401, 'unauthorized');
-      }
-      clearTimeout(authTimer);
-      releasePendingAuth();
-      sessionToken = msg.token;
-      LiveService.add(ws, sessionValid);
-      return send(ws, { type: 'auth_ok' });
-    }
-
-    // Сессию проверяем перед каждой командой, а не только при входе: отозванный токен не должен запускать установку
-    if (!sessionValid()) {
-      user = null;
-      send(ws, { type: 'error', message: 'Сессия истекла или недействительна' });
-      return ws.close(4401, 'session expired');
-    }
-
-    try {
-      if (msg.type === 'start_install' && Number.isInteger(msg.serverId)) {
-        // Установка меняет БД и ноду: пока панель переносится на другой сервер, это потерялось бы (как и записи через API)
-        if (MigrationService.isBackgroundPaused()) {
-          return send(ws, { type: 'error', message: 'Идёт перенос панели на другой сервер: установка недоступна. Завершите или отмените перенос.' });
-        }
-        send(ws, { type: 'log', data: `Запуск задачи установки для сервера #${msg.serverId}...\r\n` });
-        const result = await ProvisionService.installServer(msg.serverId, (logChunk) => send(ws, { type: 'log', data: logChunk }));
-        send(ws, { type: 'install_finished', result });
-        LiveService.notify();
-      }
-    } catch (err: any) {
-      if (err instanceof HttpError) {
-        send(ws, { type: 'error', message: err.message });
-      } else {
-        console.error('[WS] Ошибка команды:', err);
-        send(ws, { type: 'error', message: 'Ошибка выполнения команды' });
-      }
-    }
-  });
-});
-
-// ==============================================================================
-// Фоновые задачи
-// ==============================================================================
-
-let shuttingDown = false;
-const backgroundTimeouts = new Set<NodeJS.Timeout>();
-const backgroundIntervals = new Set<NodeJS.Timeout>();
-
-function scheduleTimeout(fn: () => Promise<void>, delayMs: number): void {
-  if (shuttingDown) return;
-  const handle = setTimeout(() => {
-    backgroundTimeouts.delete(handle);
-    if (!shuttingDown) void trackActivity(fn).catch((err) => console.error('[BACKGROUND]', err));
-  }, delayMs);
-  backgroundTimeouts.add(handle);
-}
-
-function registerInterval(fn: () => void, ms: number): void {
-  backgroundIntervals.add(setInterval(fn, ms));
-}
-
-scheduleExtensionTasks(scheduleTimeout, () => shuttingDown);
-
-// Встроенный Uptime-мониторинг (HTTP/HTTPS, TCP, DNS)
-async function uptimeLoop() {
-  try {
-    if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-    await UptimeService.runDueChecks();
-  } catch (err) {
-    console.error('[UPTIME] Ошибка цикла проверок:', err);
-  } finally {
-    scheduleTimeout(uptimeLoop, 15000);
-  }
-}
-scheduleTimeout(uptimeLoop, 12000);
-
-async function backupLoop() {
-  try {
-    if (shuttingDown) return;
-    await BackupService.runIfDue();
-    await BackupService.verifyIfDue();
-  } catch (err) {
-    console.error('[BACKUP] Ошибка фонового копирования:', err);
-  } finally {
-    scheduleTimeout(backupLoop, 60000);
-  }
-}
-scheduleTimeout(backupLoop, 30000);
-
-// Напоминания об оплате серверов в Telegram (docs/providers.md): раз в 15 минут, каждое уходит один раз
-async function providerReminderLoop() {
-  try {
-    if (shuttingDown) return;
-    await ProviderService.tick();
-  } catch (err) {
-    console.error('[PROVIDERS] Ошибка напоминаний об оплате:', err);
-  } finally {
-    scheduleTimeout(providerReminderLoop, 15 * 60 * 1000);
-  }
-}
-scheduleTimeout(providerReminderLoop, 90000);
-
-registerInterval(() => {
-  if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-  // Исключение в таймере стало бы uncaughtException и завершило панель: сбой обслуживания не должен ронять службу
-  try {
-    db.exec("DELETE FROM node_month_usage WHERE month < strftime('%Y-%m','now')");
-    cleanupFederationLimits();
-    AuthService.cleanupExpiredSessions();
-    EventService.prune();
-    loginIpLimiter.cleanup();
-    loginUserLimiter.cleanup();
-    reauthLimiter.cleanup();
-    migrationCodeLimiter.cleanup();
-    subscriptionIpLimiter.cleanup();
-  } catch (err) {
-    console.error('[MAINTENANCE] Ошибка часовой очистки:', err);
-  }
-}, 60 * 60 * 1000);
-
-// Смена публичного IP панели: раз в 10 минут (docs/security.md#panel-ip)
-registerInterval(() => {
-  if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-  void trackActivity(() => PanelAddressService.check()).catch((err) => console.error('[IP]', err));
-}, 10 * 60 * 1000);
-scheduleTimeout(async () => {
-  if (!MigrationService.isBackgroundPaused() && !shuttingDown) await PanelAddressService.check().catch((err) => console.error('[IP]', err));
-}, 60 * 1000);
-
-const renew = async () => {
-  // Сертификат перенесённой панели продлевает новая
-  if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-  await SslService.renewIfNeeded().catch((err) => console.error('[SSL]', err));
-  await CdnService.renewAll().catch((err) => console.error('[CDN]', err));
-};
-scheduleTimeout(renew, 60 * 1000);
-registerInterval(() => void trackActivity(renew), 12 * 60 * 60 * 1000);
-
-// Синхронизация официального каталога плагинов из внешнего публичного репозитория
-const syncOfficialPlugins = async () => {
-  if (MigrationService.isBackgroundPaused() || shuttingDown) return;
-  await PluginService.syncOfficialQuietly();
-};
-scheduleTimeout(syncOfficialPlugins, 15 * 1000);
-registerInterval(() => void trackActivity(syncOfficialPlugins), 6 * 60 * 60 * 1000);
-
+const background = startBackgroundTasks();
 loadTls();
 
 const PORT = Number(process.env.PORT) || 3001;
+let ready: Promise<unknown> = Promise.resolve();
 mainServer.listen(PORT, () => {
-  void CloudflarePanelService.restoreIngress();
-  void PluginRuntime.loadAllInstalled().then(() => {
-    if (!shuttingDown) AgentJobs.init(resolveAgentTarget);
-  }).catch(() => console.error('[Agent] Не удалось запустить очередь плагинов'));
+  if (lifetime.stopped) return;
+  ready = Promise.all([
+    CloudflarePanelService.restoreIngress().catch(error => console.error('[CLOUDFLARE] Ошибка восстановления входа:', error)),
+    PluginRuntime.loadAllInstalled().then(() => {
+      if (!lifetime.stopped) AgentJobs.init(resolveAgentTarget);
+    }).catch(() => console.error('[Agent] Не удалось запустить очередь плагинов')),
+  ]);
   console.log(`🚀 Velafall Panel ${PANEL_VERSION} running on port ${PORT} (${SslService.isActive() ? 'HTTPS + HTTP для подписок' : 'HTTP'})`);
 });
 
-async function shutdown(signal: string): Promise<void> {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  console.log(`[SHUTDOWN] Получен ${signal}, завершение работы...`);
-
-  for (const handle of backgroundTimeouts) clearTimeout(handle);
-  backgroundTimeouts.clear();
-  for (const handle of backgroundIntervals) clearInterval(handle);
-  backgroundIntervals.clear();
-
-  AgentJobs.close();
-  LiveService.shutdown();
-  const deadline = Date.now() + 10_000;
-  while (hasActivity() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
-  await PluginRuntime.shutdown();
-  PanelIngressService.closeAll();
-  wss.close();
-  mainServer.close();
-  httpServer.close();
-  httpsServer?.close();
-
-  await waitForActiveOperations(Math.max(1, deadline - Date.now()));
-  try {
-    db.close();
-  } catch {
-    // БД уже закрыта
-  }
-  process.exit(0);
+function shutdown(signal: string): Promise<void> {
+  return lifetime.shutdown({
+    ready,
+    stop() {
+      console.log(`[SHUTDOWN] Получен ${signal}, завершение работы...`);
+      mainServer.close();
+      PanelIngressService.closeAll();
+      httpServer.close();
+      httpsServer?.close();
+      LiveService.shutdown();
+      sockets.close();
+      background.stop();
+      AgentJobs.stopScheduling();
+      PluginRuntime.stopScheduling();
+    },
+    unload: () => PluginRuntime.shutdown(),
+    finish() {
+      try { AgentJobs.close(); }
+      catch (error) { console.error('[SHUTDOWN] Ошибка закрытия очереди:', error); }
+      try { db.close(); }
+      catch (error) { console.error('[SHUTDOWN] Ошибка закрытия базы данных:', error); }
+      process.exit(0);
+    },
+  });
 }
 
 process.on('SIGTERM', () => void shutdown('SIGTERM'));

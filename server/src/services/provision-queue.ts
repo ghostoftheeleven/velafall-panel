@@ -53,3 +53,8 @@ export async function waitForActiveOperations(timeoutMs = 15000): Promise<void> 
     if (timer) clearTimeout(timer);
   }
 }
+
+/** Операции установки/обновления/удаления одного плагина выполняются последовательно */
+export function runPluginExclusive<T>(pluginId: string, fn: () => Promise<T>): Promise<T> {
+  return runExclusive(`plugin:${pluginId}`, fn);
+}

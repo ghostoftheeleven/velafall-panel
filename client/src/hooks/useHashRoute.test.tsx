@@ -6,10 +6,7 @@ import type { PluginSectionId } from '../plugins/menu';
 import { DEFAULT_ROUTE, hashForRoute, parseHashRoute, type AppRouteState } from '../routing';
 import { useHashRoute } from './useHashRoute';
 
-function Harness({ initial = DEFAULT_ROUTE, resetClients = vi.fn() }: {
-  initial?: AppRouteState;
-  resetClients?: () => void;
-}) {
+function Harness({ initial = DEFAULT_ROUTE }: { initial?: AppRouteState }) {
   const [activeTab, setActiveTab] = useState<AppTab>(initial.activeTab);
   const [selectedServerId, setSelectedServerId] = useState<number | null>(initial.selectedServerId);
   const [activePluginId, setActivePluginId] = useState<string | null>(initial.activePluginId);
@@ -23,7 +20,6 @@ function Harness({ initial = DEFAULT_ROUTE, resetClients = vi.fn() }: {
     setActivePluginId,
     setActivePluginSection,
     setCatalogFocusPluginId,
-    resetClients,
   });
 
   return (
@@ -86,14 +82,12 @@ describe('useHashRoute', () => {
     await waitFor(() => expect(screen.getByTestId('route')).toHaveTextContent('#/servers/12'));
   });
 
-  it('очищает список клиентов при смене ноды через hash', async () => {
-    const resetClients = vi.fn();
-    render(<Harness resetClients={resetClients} />);
-    resetClients.mockClear();
-
-    act(() => setHash('#/servers/12'));
-    await waitFor(() => expect(screen.getByTestId('route')).toHaveTextContent('#/servers/12'));
-    expect(resetClients).toHaveBeenCalledTimes(1);
+  it('переключает выбранную ноду через hash и возвращается к списку', async () => {
+    render(<Harness />);
+    for (const hash of ['#/servers/12', '#/servers/2', '#/servers']) {
+      act(() => setHash(hash));
+      await waitFor(() => expect(screen.getByTestId('route').textContent).toBe(hash));
+    }
   });
 
   it('канонизирует повреждённый hash безопасным разделом без записи в историю', async () => {

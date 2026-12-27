@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { Server, AdminUser, CatalogPluginItem } from '../types';
 import { CORE_TABS, GUEST_CORE_TABS, OPERATOR_CORE_TABS, type AppTab, type CoreTabId } from '../navigation';
-import { defaultPluginSection, getPluginIcon, getPluginMenu, pluginSectionParent, type PluginSectionId } from '../plugins/menu';
+import { defaultPluginSection, getPluginIcon, resolvePluginSection, type PluginSectionId } from '../plugins/menu';
 import { DesktopSidebar } from './DesktopSidebar';
 import { PanelVersion } from './PanelVersion';
 import { BrandMark } from './BrandMark';
@@ -102,11 +102,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   const activePlugin = activeTab === 'plugin' && activePluginId
     ? visibleCatalogPlugins.find((p) => p.id === activePluginId) ?? null
     : null;
-  const activePluginMenu = activePlugin ? getPluginMenu(activePlugin, readOnly, isOperator) : [];
-  const activeSectionParent = activePlugin
-    ? pluginSectionParent(activePlugin, activePluginSection ?? '', readOnly, isOperator)
-    : null;
-  const currentPluginSectionItem = activePluginMenu.find(m => m.id === activeSectionParent) ?? activePluginMenu[0] ?? null;
+  const { menu: activePluginMenu, current: currentPluginSectionItem } = activePlugin
+    ? resolvePluginSection(activePlugin, activePluginSection ?? '', readOnly, isOperator)
+    : { menu: [], current: null };
 
   const [menuOpen, setMenuOpen] = useState(false);
 

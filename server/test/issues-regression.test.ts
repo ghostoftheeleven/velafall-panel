@@ -3,8 +3,7 @@ import { db, initDatabase } from '../src/db/index.js';
 import { AuthService } from '../src/services/auth.service.js';
 import { AwgService } from '../src/services/awg.service.js';
 import { FederationClient, isPendingIp } from '../src/services/federation-client.service.js';
-import { ProvisionService } from '../src/services/provision.service.js';
-import { SshService } from '../src/services/ssh.service.js';
+import { ProvisionService, waitForActiveOperations } from '../src/services/provision.service.js';
 import { decryptSecret, encryptSecret, isEncrypted } from '../src/services/secrets.service.js';
 import { buildClashConfig } from '../src/routes/subscription.js';
 import { paramsToColumns, parseServerConfig } from '../src/utils/awg-params.js';
@@ -40,7 +39,9 @@ afterAll(async () => {
   await testEnv.close();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // Изменение клиента ставит синхронизацию в очередь. Сохраняем подмены до её завершения.
+  await waitForActiveOperations();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete process.env.ALLOW_INSECURE_FEDERATION;
@@ -397,6 +398,7 @@ describe('#39 разбор дампа трафика', () => {
 
 describe('#40 повторное включение клиента, заблокированного владельцем', () => {
   it('PATCH партнёра не снимает блокировку: клиент остаётся выключенным на ноде и это видно в ответе', async () => {
+    stubSsh();
     process.env.ALLOW_INSECURE_FEDERATION = '1';
     const serverId = insertServer('Partnered40', '192.0.2.41');
     db.prepare("UPDATE servers SET server_public_key = ? WHERE id = ?").run(PUBKEY_PLACEHOLDER, serverId);
@@ -457,24 +459,26 @@ describe('#40 повторное включение клиента, заблок
 
 describe('#41 очередь применения параметров', () => {
   it('одновременные запросы применения объединяются в один перезапуск контейнера', async () => {
-    const serverId = insertServer('Apply41', '192.0.2.42', 'amnezia');
-    db.prepare('UPDATE servers SET deployed_port = awg_port WHERE id = ?').run(serverId);
-    const exec = vi.spyOn(SshService, 'executeCommand').mockImplementation(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      return { code: 0, stdout: '', stderr: '' };
-    });
+    const first = insertServer('Apply41', '192.0.2.42', 'amnezia');
+    const second = insertServer('Independent41', '192.0.2.142', 'amnezia');
+    db.prepare('UPDATE servers SET deployed_port = awg_port WHERE id IN (?, ?)').run(first, second);
+    const { calls } = stubSsh();
+    const commands = (host: string) => calls.filter((call) => call.host === host).map((call) => call.command);
+    const restart = expect.stringContaining('docker restart ');
 
-    const results = await Promise.all([
-      ProvisionService.requestApply(serverId),
-      ProvisionService.requestApply(serverId),
-      ProvisionService.requestApply(serverId),
-    ]);
+    const batch = Array.from({ length: 3 }, () => ProvisionService.requestApply(first));
+    const independent = ProvisionService.requestApply(second);
+    expect(batch[1]).toBe(batch[0]);
+    expect(batch[2]).toBe(batch[0]);
+    const results = await Promise.all([...batch, independent]);
     expect(results.every((r) => r.success)).toBe(true);
-    expect(exec).toHaveBeenCalledTimes(1);
+    expect(commands('192.0.2.42')).toEqual([restart]);
+    expect(commands('192.0.2.142')).toEqual([restart]);
 
     // После завершения следующий запрос выполняется как обычно
-    await ProvisionService.requestApply(serverId);
-    expect(exec).toHaveBeenCalledTimes(2);
+    expect((await ProvisionService.requestApply(first)).success).toBe(true);
+    expect(commands('192.0.2.42')).toEqual([restart, restart]);
+    expect(commands('192.0.2.142')).toEqual([restart]);
   });
 });
 
@@ -484,6 +488,7 @@ describe('#41 очередь применения параметров', () => {
 
 describe('GHSA-h73f: коллизия публичных ключей в Federation API', () => {
   it('партнёр не может присвоить своему пиру ключ другого клиента ноды', async () => {
+    stubSsh();
     process.env.ALLOW_INSECURE_FEDERATION = '1';
     const serverId = insertServer('Partnered-h73f', '192.0.2.43');
     db.prepare("UPDATE servers SET server_public_key = ? WHERE id = ?").run(PUBKEY_PLACEHOLDER, serverId);

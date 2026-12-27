@@ -111,7 +111,7 @@ it('изменения доступа VPN оставляют в журнале �
   expect(JSON.stringify(rows)).not.toContain(created.body.client_public_key);
 });
 
-it('закрывает БД только после последней записи HTTP и фоновой задачи, даже если выгрузка уже вернулась', async () => {
+it('закрывает БД только после последней записи HTTP, фоновой задачи и проверки здоровья, даже если выгрузка уже вернулась', async () => {
   const fixtureVersion = '2.0.0-lifecycle';
   const dir = path.join(pluginsDir, 'sirena', fixtureVersion);
   fs.mkdirSync(dir, {recursive:true});
@@ -127,6 +127,10 @@ it('закрывает БД только после последней запи�
         fixture.written.add(kind);
       };
       ctx.scheduleInterval(() => hold('poll'), 10);
+      ctx.health.register(async () => {
+        await hold('health');
+        return {status:'ok'};
+      });
       ctx.router.get('/waiting', ctx.asyncHandler(async (req, res) => {
         await hold('http');
         res.json({ok:true});
@@ -134,10 +138,11 @@ it('закрывает БД только после последней запи�
     }`;
   fs.writeFileSync(path.join(dir, 'server.mjs'), bundle);
   const {api} = createAdminApi(env, 'sirena-lifecycle');
-  let finishPoll!: () => void, finishRequest!: () => void;
+  let finishPoll!: () => void, finishRequest!: () => void, finishHealth!: () => void;
   const fixture = {
     started: new Set<string>(), written: new Set<string>(), read: (): string[] => [],
     poll: new Promise<void>(resolve => { finishPoll = resolve; }),
+    health: new Promise<void>(resolve => { finishHealth = resolve; }),
     http: new Promise<void>(resolve => { finishRequest = resolve; }),
   };
   const key = Symbol.for('sirena.lifecycle');
@@ -146,9 +151,11 @@ it('закрывает БД только после последней запи�
   try {
     await PluginRuntime.loadPlugin('sirena', fixtureVersion, {
       ...plugin.runtime!, server_sha256: createHash('sha256').update(bundle).digest('hex'),
-    }, {permissions:plugin.permissions, sdk_version:plugin.sdk_version});
+    }, { permissions: [...plugin.permissions!, 'health:register'], sdk_version: 6 });
     request = api('/api/p/sirena/waiting', 'GET');
-    await expect.poll(() => fixture.started.size).toBe(2);
+    const result = await PluginRuntime.checkPluginHealth('sirena', 25);
+    expect(result.status).toBe('bad');
+    await expect.poll(() => fixture.started.size).toBe(3);
     await PluginRuntime.unloadPlugin('sirena');
     expect(fixture.read()).toEqual([]);
     finishPoll();
@@ -157,10 +164,14 @@ it('закрывает БД только после последней запи�
     finishRequest();
     expect((await request).status).toBe(200);
     expect(fixture.written.has('http')).toBe(true);
+    expect(fixture.read()).toEqual(['poll', 'http']);
+    finishHealth();
+    await expect.poll(() => fixture.written.has('health')).toBe(true);
     expect(() => fixture.read()).toThrow(/closed|not open/i);
   } finally {
     finishPoll();
     finishRequest();
+    finishHealth();
     await request;
     await PluginRuntime.unloadPlugin('sirena');
     Reflect.deleteProperty(globalThis, key);

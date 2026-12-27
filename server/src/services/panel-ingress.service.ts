@@ -11,7 +11,8 @@ export class PanelIngressService {
   static async open(port: number): Promise<void> {
     if (this.isOpen(port)) return;
     if (!this.factory) throw new HttpError(503, 'Вход панели ещё не готов');
-    const server = this.factory();
+    const factory = this.factory;
+    const server = factory();
     await new Promise<void>((resolve, reject) => {
       const fail = () => reject(new HttpError(409, `Не удалось открыть TCP-порт ${port}. Он занят или недостаточно прав; выберите другой HTTPS-порт Cloudflare.`));
       server.once('error', fail);
@@ -21,7 +22,9 @@ export class PanelIngressService {
         resolve();
       });
     });
-    this.listeners.set(port, server);
+    // Во время listen могла начаться остановка. Такой порт уже не попал в closeAll.
+    if (this.factory !== factory) server.close();
+    else this.listeners.set(port, server);
   }
 
   static close(port: number): void {
@@ -30,6 +33,7 @@ export class PanelIngressService {
   }
 
   static closeAll(): void {
+    this.factory = null;
     for (const server of this.listeners.values()) {
       server.close();
     }

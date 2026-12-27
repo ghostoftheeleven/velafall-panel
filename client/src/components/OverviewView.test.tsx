@@ -9,7 +9,7 @@ import { trafficRate } from '../overview';
 
 vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn() } }));
 vi.mock('../api', () => ({ api: { getEvents: vi.fn(), getOverview: vi.fn(), compareServerMetrics: vi.fn() } }));
-vi.mock('./ServersView', () => ({ PluginWidgetsRow: () => null }));
+vi.mock('./PluginWidgetsRow', () => ({ PluginWidgetsRow: () => null }));
 
 const props = { servers: [{ id: 7, name: 'Riga', indicator: 'bad' }] as Server[], onAddServer: vi.fn(), plugins: [], servicesOnly: false };
 const data: Overview = {

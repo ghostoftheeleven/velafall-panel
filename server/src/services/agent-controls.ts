@@ -32,11 +32,15 @@ function finish(hostId: number, job: Control, state: string) {
     task + ' · хост №' + hostId + ' · ' + labels[state], {kind:'host',id:hostId});
 }
 
+function expire(hostId: number, job: Control) {
+  finish(hostId, job, job.state === 'queued' ? 'expired' : 'unknown');
+}
+
 function active(hostId: number) {
   const job = db.prepare(`SELECT ${fields} FROM agent_controls WHERE host_id=? AND finished_at IS NULL`)
     .get(hostId) as unknown as Control | undefined;
   if (job && job.expiresAt <= Date.now()) {
-    finish(hostId, job, job.state === 'queued' ? 'expired' : 'unknown');
+    expire(hostId, job);
     return;
   }
   return job;
@@ -47,20 +51,59 @@ export function cancelControls(hostId: number, sirenaOnly = false) {
   if (job && (!sirenaOnly || job.action !== 'update')) finish(hostId, job, job.state === 'running' ? 'unknown' : 'cancelled');
 }
 
-export function windowsJobs(hostId: number) {
-  active(hostId);
-  return db.prepare(`SELECT ${fields} FROM agent_controls WHERE host_id=? AND action<>'update'
-    ORDER BY created_at DESC,rowid DESC LIMIT 25`).all(hostId);
+// Две выборки для всего списка. Каждая история ограничена по host_id до объединения,
+// без перебора старых записей других хостов. Сначала фиксируем истёкшие задания.
+function history(hostIds: number[], kind: 'update' | 'windows', limit: number) {
+  const result = new Map<number, Control[]>();
+  if (!hostIds.length) return result;
+  const ids = JSON.stringify(hostIds);
+  type Row = Control & { host_id: number };
+  const expired = db.prepare(`
+    SELECT host_id, ${fields} FROM agent_controls
+    WHERE finished_at IS NULL AND expires_at <= ? AND host_id IN (SELECT value FROM json_each(?))
+    ORDER BY host_id
+  `).all(Date.now(), ids) as unknown as Row[];
+  for (const job of expired) expire(job.host_id, job);
+
+  const actionFilter = kind === 'update' ? "action='update'" : "action<>'update'";
+  const rows = db.prepare(`
+    SELECT host_id, ${fields}
+    FROM (SELECT value AS host FROM json_each(?)) AS requested CROSS JOIN agent_controls AS c
+    WHERE c.rowid IN (
+      SELECT rowid FROM agent_controls WHERE host_id=requested.host AND ${actionFilter}
+      ORDER BY created_at DESC, rowid DESC LIMIT ?
+    )
+    ORDER BY c.created_at DESC, c.rowid DESC
+  `).all(ids, limit) as unknown as Row[];
+  for (const { host_id, ...job } of rows) {
+    const items = result.get(host_id) ?? [];
+    items.push(job);
+    result.set(host_id, items);
+  }
+  return result;
 }
 
-export function updateInfo(hostId: number, release: string | null, pending: number) {
-  if (!isSupportedAgentRelease(release)) return;
-  active(hostId);
-  const latest = getAgentRelease();
-  const last = db.prepare(`SELECT ${fields} FROM agent_controls WHERE host_id=? AND action='update'
-    ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(hostId) as unknown as Control | undefined;
-  return {release, available: compareVersions(latest, release) > 0, latest,
-    state: pending ? 'running' : last?.state ?? 'idle', requested: last?.target?.split(':')[0]};
+export function windowsJobHistory(hostIds: number[], limit = 10) {
+  return history(hostIds, 'windows', limit);
+}
+
+export function windowsJobs(hostId: number) {
+  return windowsJobHistory([hostId], 25).get(hostId) ?? [];
+}
+
+export function hostUpdates(hosts: { id: number; agent_release: string | null; agent_updating: number }[]) {
+  const supported = hosts.flatMap(({ id, agent_release, agent_updating }) =>
+    isSupportedAgentRelease(agent_release) ? [{ id, release: agent_release, pending: agent_updating }] : []);
+  const jobs = history(supported.map(host => host.id), 'update', 1);
+  let latest: string | undefined;
+  return new Map(supported.map(({ id, release, pending }) => {
+    latest ??= getAgentRelease();
+    const last = jobs.get(id)?.[0];
+    return [id, {
+      release, available: compareVersions(latest, release) > 0, latest,
+      state: pending ? 'running' : last?.state ?? 'idle', requested: last?.target?.split(':')[0],
+    }];
+  }));
 }
 
 // Source, release, OS and architecture are never accepted from an administrator request.

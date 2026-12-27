@@ -1,3 +1,4 @@
+import { activePlugins } from '../plugins/installed.js';
 import { prepareAgentNode } from '../services/agent-node.js';
 import { enqueueControl } from '../services/agent-controls.js';
 import { EventService } from '../services/event.service.js';
@@ -112,8 +113,15 @@ hostsRouter.delete('/:id', (req, res) => {
 hostsRouter.get('/:id/management', requireHttps, (req, res) => {
   const id = parseId(req.params.id);
   assertAgentHost(id);
-  res.json({ connected: AgentJobs.connected(id), helper: AgentJobs.managed(id),
-    ...(AgentJobs.automatic(id) ? {autoPlugins: true} : {}), workers: pluginWorkers(id), ...agentInventory(id), jobs: AgentJobs.list(id) });
+  const installed = activePlugins();
+  res.json({
+    connected: AgentJobs.connected(id),
+    helper: AgentJobs.managed(id),
+    ...(AgentJobs.automatic(id) ? { autoPlugins: true } : {}),
+    workers: pluginWorkers(id, installed),
+    ...agentInventory(id, undefined, installed),
+    jobs: AgentJobs.list(id),
+  });
 });
 
 hostsRouter.put('/:id/servers/:serverId/worker', requireHttps, (req, res) => {

@@ -15,6 +15,7 @@ const RUNTIME_IDS = [
   'sdk6-storage',
   'sdk6-storage-other',
   'sdk6-readonly',
+  'sdk6-writeonly',
   'sdk6-no-caps',
   'sdk6-health-services',
   'sdk6-health-timeout',
@@ -128,7 +129,7 @@ afterEach(async () => {
   db.prepare('DELETE FROM installed_plugins').run();
   db.prepare('DELETE FROM plugin_repos WHERE builtin = 0').run();
   db.prepare("UPDATE plugin_repos SET cached_catalog = NULL, last_error = NULL WHERE id = 'official'").run();
-  for (const key of ['__sdk6StorageCtx', '__sdk6OtherCtx', '__sdk6ReadonlyCtx', '__sdk6NoCapsCtx', '__sdk6TasksCtx', '__sdk6LifecycleEvents']) {
+  for (const key of ['__sdk6StorageCtx', '__sdk6OtherCtx', '__sdk6ReadonlyCtx', '__sdk6WriteonlyCtx', '__sdk6NoCapsCtx', '__sdk6TasksCtx', '__sdk6LifecycleEvents']) {
     delete (globalThis as Record<string, unknown>)[key];
   }
   vi.restoreAllMocks();
@@ -235,6 +236,27 @@ describe('Plugin SDK v6: storage, migrations и разрешения', () => {
     ctx.storage.delete('shared');
     expect(ctx.storage.get('shared')).toBeNull();
     expect(other.storage.get('shared')).toBe('second');
+  });
+
+  it('сохраняет запись и миграции без чтения при единственном разрешении storage:write', async () => {
+    await loadRuntime('sdk6-writeonly', captureContextCode('__sdk6WriteonlyCtx'), {
+      sdk_version: 6, permissions: ['storage:write'],
+    });
+    const ctx = (globalThis as Record<string, any>).__sdk6WriteonlyCtx;
+    expect(Object.keys(ctx.storage).sort()).toEqual(['delete', 'set']);
+    expect(ctx.migrations.run(1, () => ctx.storage.set('key', 'value'))).toBe(true);
+    const read = () => db.prepare("SELECT value FROM plugin_kv WHERE plugin_id='sdk6-writeonly' AND key='key'").get();
+    expect(read()).toMatchObject({ value: 'value' });
+    ctx.storage.delete('key');
+    expect(read()).toBeUndefined();
+  });
+
+  it('не регистрирует модуль с повреждённой версией SDK из локального манифеста', async () => {
+    await expect(loadRuntime('sdk6-no-caps', captureContextCode('__sdk6NoCapsCtx'), {
+      sdk_version: 5.5, permissions: [],
+    })).rejects.toThrow(/sdk_version/);
+    expect(PluginRuntime.hasLoadedServer('sdk6-no-caps')).toBe(false);
+    expect('__sdk6NoCapsCtx' in globalThis).toBe(false);
   });
 
   it('не выдаёт storage, migrations, services, health и tasks без соответствующих разрешений', async () => {
@@ -344,7 +366,8 @@ describe('Plugin SDK v6: health, services, tasks и lifecycle', () => {
     await PluginRuntime.unloadPlugin('sdk6-backup-timeout');
   });
 
-  it('вызывает onEnable при загрузке и onDisable/onUnload при выгрузке, не прерываясь на ошибках хуков', async () => {    vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('вызывает onEnable при загрузке и onDisable/onUnload при выгрузке, не прерываясь на ошибках хуков', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     await loadRuntime('sdk6-lifecycle', `export function register(ctx) {
   globalThis.__sdk6LifecycleEvents = ['register'];
 }

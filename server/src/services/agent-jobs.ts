@@ -66,6 +66,7 @@ let wss: WebSocketServer | undefined;
 let timer: NodeJS.Timeout | undefined;
 let lastPing = 0;
 let recoveryPending = true;
+let draining = false;
 
 function recover() {
   if (!recoveryPending || MigrationService.isBackgroundPaused()) return;
@@ -159,12 +160,15 @@ async function dispatch(peer: Peer, job: AgentJob) {
 
 function pump(peer: Peer) {
   const { hostId } = peer;
+  if (draining && !pendingTasks.size) return;
   if (!peer.managed || dispatching.has(hostId) || MigrationService.isBackgroundPaused()) return;
   recover();
   const job = db.prepare(`SELECT ${columns} FROM agent_jobs WHERE host_id=? AND state='queued'
     AND NOT EXISTS (SELECT 1 FROM agent_jobs WHERE host_id=? AND state='unknown' AND expires_at>?)
     ORDER BY action IN ('start','stop','restart','status'),created_at,rowid LIMIT 1`).get(hostId, hostId, Date.now()) as unknown as AgentJob | undefined;
   if (!job) return;
+  // При остановке завершаем вызовы уже принятых запросов. Обычная очередь сохранена до перезапуска.
+  if (draining && !pendingTasks.has(job.id)) return;
   // A sleeping laptop may still have an open TCP socket. Keep the job queued
   // until the peer answers instead of losing it as an uncertain delivery.
   if (Date.now() - peer.lastPong > 5_000) {
@@ -248,6 +252,7 @@ function accept(ws: WebSocket) {
       if (binary || (!peer && raw.toString().length > 16384)) return ws.terminate();
       const msg = JSON.parse(raw.toString());
       if (!peer) {
+        if (draining) return ws.terminate();
         if (MigrationService.isBackgroundPaused() || msg.type !== 'auth' || typeof msg.token !== 'string' ||
             !/^[a-f0-9]{64}$/.test(msg.token) || typeof msg.managed !== 'boolean') return ws.terminate();
         const hash = createHash('sha256').update(msg.token).digest('hex');
@@ -302,6 +307,7 @@ function accept(ws: WebSocket) {
 export class AgentJobs {
   static init(resolver: Resolver) {
     if (wss) throw new Error('Очередь агента уже запущена');
+    draining = false;
     resolveTarget = resolver;
     recoveryPending = true;
     recover();
@@ -315,7 +321,7 @@ export class AgentJobs {
   }
 
   static upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
-    if (!wss || req.url !== '/api/agent/ws' || !(socket as TLSSocket).encrypted ||
+    if (draining || !wss || req.url !== '/api/agent/ws' || !(socket as TLSSocket).encrypted ||
         wss.clients.size - peers.size >= 50) return socket.destroy();
     wss.handleUpgrade(req, socket, head, accept);
   }
@@ -432,8 +438,15 @@ export class AgentJobs {
     if (peer) disconnect(peer);
   }
 
-  static close() {
+  static stopScheduling() {
+    if (draining) return;
+    draining = true;
     clearInterval(timer);
+    timer = undefined;
+  }
+
+  static close() {
+    this.stopScheduling();
     for (const peer of peers.values()) disconnect(peer);
     for (const [id, task] of pendingTasks) {
       db.prepare("UPDATE agent_jobs SET state='cancelled',finished_at=? WHERE id=? AND state='queued'").run(Date.now(), id);

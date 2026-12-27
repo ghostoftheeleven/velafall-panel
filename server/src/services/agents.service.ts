@@ -1,6 +1,6 @@
 import { windowsInstaller } from './agent-windows-installer.js';
 import { sshUpgradeInfo } from './agent-upgrade-state.js';
-import { cancelControls, receiveControl, updateInfo } from './agent-controls.js';
+import { cancelControls, receiveControl, hostUpdates } from './agent-controls.js';
 import { windowsSnapshot, sirenaInstalled } from './sirena-windows.js';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -261,11 +261,12 @@ export function listHosts() {
   }
   const rows = db.prepare("SELECT id,name,hostname,last_seen,metrics_json,agent_release,agent_updating,sirena_enabled,sirena_snapshot IS NOT NULL AS has_sirena,json_extract(sirena_snapshot,'$.response') AS has_response,interval_seconds,desired_revision,applied_revision FROM hosts WHERE kind='agent' AND revoked_at IS NULL AND id IN (SELECT agent_id FROM server_inventory) ORDER BY id")
     .all() as unknown as (AgentState & { name: string; hostname: string; last_seen: string; metrics_json: string | null; has_sirena: number; has_response: number | null; agent_release: string | null; agent_updating: number })[];
+  const updates = hostUpdates(rows);
   return [
     ...(local ? [local] : []),
     ...rows.map(row => {
       const metrics = row.metrics_json ? JSON.parse(row.metrics_json) : null;
-      const update = updateInfo(row.id, row.agent_release, row.agent_updating);
+      const update = updates.get(row.id);
       return {
         ...sshUpgradeInfo(row.id, metrics?.version, row.agent_release, ssh.get(row.id) ?? []),
         ...(update ? { update } : {}),

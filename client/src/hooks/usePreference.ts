@@ -18,3 +18,21 @@ export function usePreference<T>(key: string, fallback: T, valid: (value: T) => 
 export function useFavorites(owner: string) {
   return usePreference<number[]>(`dementia.favorites.${owner}`, [], ids => Array.isArray(ids) && ids.every(Number.isSafeInteger));
 }
+
+/** Старые ключи режима и сортировки хранят строку без JSON. Запоминаем только явный выбор. */
+export function useStoredChoice<T extends string>(key: string, choices: readonly T[], initial?: T) {
+  const [value, setValue] = useState<T>(() => {
+    if (initial) return initial;
+    try {
+      const stored = localStorage.getItem(key);
+      return choices.find(choice => choice === stored) ?? choices[0];
+    } catch {
+      return choices[0];
+    }
+  });
+  const change = (next: T) => {
+    setValue(next);
+    try { localStorage.setItem(key, next); } catch { /* До закрытия страницы. */ }
+  };
+  return [value, change] as const;
+}

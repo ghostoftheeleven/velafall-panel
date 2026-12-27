@@ -33,11 +33,11 @@ pluginsRouter.get('/compatibility', (req, res) => {
 // Каталог плагинов, список репозиториев и активные ID (доступен и гостю — секретов нет;
 // адреса сторонних репозиториев гостю скрываются: в них могут быть токены доступа)
 pluginsRouter.get('/', (req: AuthenticatedRequest, res) => {
-  const repos = PluginService.listRepos();
+  const { catalog, repos, installed_ids } = PluginService.getCatalogOverview();
   res.json({
-    catalog: PluginService.getCatalog().map((plugin) => visiblePlugin(req, plugin)),
+    catalog: catalog.map((plugin) => visiblePlugin(req, plugin)),
     repos: req.user?.role !== 'admin' ? repos.map((r) => ({ ...r, url: null })) : repos,
-    installed_ids: PluginService.getInstalledIds(),
+    installed_ids,
   });
 });
 

@@ -1,32 +1,30 @@
 import { useEffect, useRef } from 'react';
 import type { AppTab } from '../navigation';
 import type { PluginSectionId } from '../plugins/menu';
-import { hashForRoute, parseHashRoute, type AppRouteState } from '../routing';
+import { DEFAULT_ROUTE, hashForRoute, parseHashRoute, type AppRouteState } from '../routing';
 
 interface HashRouteActions {
+  canOpen?: (tab: AppTab, pluginId: string | null) => boolean;
   setActiveTab: (tab: AppTab) => void;
   setSelectedServerId: (id: number | null) => void;
   setActivePluginId: (id: string | null) => void;
   setActivePluginSection: (section: PluginSectionId | null) => void;
   setCatalogFocusPluginId: (id: string | null) => void;
-  resetClients: () => void;
+}
+
+function allowedRoute(route: AppRouteState, { canOpen }: HashRouteActions): AppRouteState {
+  return canOpen && !canOpen(route.activeTab, route.activePluginId) ? DEFAULT_ROUTE : route;
 }
 
 /**
  * Двусторонняя синхронизация состояния раздела с location.hash.
  * Hash не уходит на сервер: в адрес попадают только раздел, числовой id ноды и публичные id плагина/подвкладки.
  */
-export function useHashRoute(state: AppRouteState, actions: HashRouteActions): void {
-  const {
-    activeTab,
-    selectedServerId,
-    activePluginId,
-    activePluginSection,
-    catalogFocusPluginId,
-  } = state;
+export function useHashRoute(state: AppRouteState, actions: HashRouteActions): AppTab {
+  const visible = allowedRoute(state, actions);
+  const target = hashForRoute(visible);
   const actionsRef = useRef(actions);
-  const initialState = useRef(state);
-  const selectedServerRef = useRef(selectedServerId);
+  const initialState = useRef(visible);
   const skipFirstWriteRef = useRef(true);
 
   useEffect(() => {
@@ -34,16 +32,8 @@ export function useHashRoute(state: AppRouteState, actions: HashRouteActions): v
   });
 
   useEffect(() => {
-    selectedServerRef.current = selectedServerId;
-  }, [selectedServerId]);
-
-  useEffect(() => {
     const applyHashRoute = () => {
-      const route = parseHashRoute(window.location.hash);
-      if (selectedServerRef.current !== route.selectedServerId) {
-        actionsRef.current.resetClients();
-      }
-      selectedServerRef.current = route.selectedServerId;
+      const route = allowedRoute(parseHashRoute(window.location.hash), actionsRef.current);
       actionsRef.current.setActiveTab(route.activeTab);
       actionsRef.current.setSelectedServerId(route.selectedServerId);
       actionsRef.current.setActivePluginId(route.activePluginId);
@@ -70,20 +60,9 @@ export function useHashRoute(state: AppRouteState, actions: HashRouteActions): v
       skipFirstWriteRef.current = false;
       return;
     }
-    const target = hashForRoute({
-      activeTab,
-      selectedServerId,
-      activePluginId,
-      activePluginSection,
-      catalogFocusPluginId,
-    });
     if (window.location.hash === target) return;
     window.location.hash = target;
-  }, [
-    activeTab,
-    selectedServerId,
-    activePluginId,
-    activePluginSection,
-    catalogFocusPluginId,
-  ]);
+  }, [target]);
+
+  return visible.activeTab;
 }

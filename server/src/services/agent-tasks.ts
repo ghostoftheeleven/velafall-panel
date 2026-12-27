@@ -1,4 +1,5 @@
-import { assignServiceWorker, isServiceWorker, serviceProvider } from './service-workers.js';
+import { activePlugins, type ActivePlugin } from '../plugins/installed.js';
+import { assignServiceWorker, isServiceWorker, serviceInfo, workerManifest } from './service-workers.js';
 import { db } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
 import { workers } from '../extensions/workers.js';
@@ -9,41 +10,51 @@ import { isExclusiveBusy } from './provision-queue.js';
 import { LiveService } from './live.service.js';
 import { compareVersions } from './version.service.js';
 
+function protocolInfo(plugin?: ActivePlugin) {
+  const manifest = workerManifest(plugin);
+  if (manifest?.kind !== 'runtime') return;
+  const protocol = PluginRuntime.agentProtocol(manifest.id, manifest.version);
+  if (protocol) return { protocol, name: String(manifest.name || manifest.id) };
+}
+
 function provider(id: string) {
-  if (!Object.hasOwn(workers, id)) return;
-  const row = db.prepare("SELECT version,manifest_json FROM installed_plugins WHERE id=? AND repo_id='official' AND enabled=1").get(id);
-  if (!row) return;
-  let manifest;
-  try { manifest = JSON.parse(String(row.manifest_json)); } catch { return; }
-  if (manifest?.id !== id || manifest.version !== row.version || manifest.kind !== 'runtime') return;
-  const protocol = PluginRuntime.agentProtocol(id, String(row.version));
-  if (protocol) return { protocol, name: String(manifest.name || id) };
+  return protocolInfo(activePlugins(id).get(id));
 }
 
 export function workerForProtocol(protocol: string) {
-  return Object.keys(workers).find(id => provider(id)?.protocol === protocol);
+  const installed = activePlugins();
+  return Object.keys(workers).find(id => protocolInfo(installed.get(id))?.protocol === protocol);
 }
 
-export function pluginWorkers(hostId: number) {
+export function pluginWorkers(hostId: number, installed = activePlugins()) {
   const linked = db.prepare(`SELECT id,name,protocol,agent_plugin_id,host_id,
     (coalesce(ssh_key,'')<>'' OR coalesce(ssh_password,'')<>'') AS has_ssh FROM servers WHERE
     (host_id=? OR (host_id IS NULL AND (agent_plugin_id IS NOT NULL OR EXISTS(
       SELECT 1 FROM agent_service_bindings WHERE server_id=servers.id)))) AND remote_panel_id IS NULL ORDER BY id`)
     .all(hostId);
+  const bindings = new Map<string, Map<number, number>>();
+  const rows = db.prepare(`SELECT b.plugin_id, b.server_id, b.host_id FROM agent_service_bindings b
+    JOIN servers s ON s.id=b.server_id WHERE s.remote_panel_id IS NULL AND (s.host_id=? OR s.host_id IS NULL)`)
+    .all(hostId) as unknown as { plugin_id: string; server_id: number; host_id: number }[];
+  for (const { plugin_id, server_id, host_id } of rows) {
+    const selected = bindings.get(plugin_id) ?? new Map<number, number>();
+    selected.set(server_id, host_id);
+    bindings.set(plugin_id, selected);
+  }
   return Object.entries(workers).flatMap(([pluginId, pin]) => {
+    const plugin = installed.get(pluginId);
     if (isServiceWorker(pluginId)) {
-      const service = serviceProvider(pluginId);
-      const selected = new Map(db.prepare('SELECT server_id,host_id FROM agent_service_bindings WHERE plugin_id=?')
-        .all(pluginId).map(row => [row.server_id, row.host_id]));
-      if (!service && !linked.some(row => selected.has(row.id))) return [];
+      const service = serviceInfo(plugin);
+      const selected = bindings.get(pluginId);
+      if (!service && !linked.some(row => selected?.has(Number(row.id)))) return [];
       return [{
         pluginId, ...pin, name: service?.name ?? pluginId, protocol: undefined,
         ready: !!service && AgentJobs.supports(hostId, pluginId),
-        servers: linked.filter(row => row.host_id === hostId || selected.has(row.id))
-          .map(row => ({ id: row.id, name: row.name, ...(row.has_ssh ? {hasSsh:true} : {}), enabled: row.host_id === hostId && selected.get(row.id) === hostId })),
+        servers: linked.filter(row => row.host_id === hostId || selected?.has(Number(row.id)))
+          .map(row => ({ id: row.id, name: row.name, ...(row.has_ssh ? {hasSsh:true} : {}), enabled: row.host_id === hostId && selected?.get(Number(row.id)) === hostId })),
       }];
     }
-    const current = provider(pluginId);
+    const current = protocolInfo(plugin);
     if (!current && !linked.some(row => row.agent_plugin_id === pluginId)) return [];
     return [{
       pluginId, name: current?.name ?? pluginId, protocol: current?.protocol,

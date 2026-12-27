@@ -4,6 +4,7 @@ const TOKEN_KEY = 'dementia_token';
 /** Ключ до переименования проекта (Demension, v0.1.3 и раньше) */
 const LEGACY_TOKEN_KEY = 'demension_token';
 let memoryToken: string | null = null;
+let sessionEpoch = 0;
 
 export function getToken(): string | null {
   try {
@@ -16,14 +17,18 @@ export function getToken(): string | null {
       }
     }
     const current = localStorage.getItem(TOKEN_KEY);
-    if (current) memoryToken = current;
+    if (current && current !== memoryToken) {
+      // В соседней вкладке началась другая сессия.
+      sessionEpoch++;
+      memoryToken = current;
+    }
     return current ?? memoryToken;
   } catch {
     return memoryToken;
   }
 }
 
-export function setToken(token: string) {
+function saveToken(token: string) {
   memoryToken = token;
   try {
     localStorage.setItem(TOKEN_KEY, token);
@@ -32,7 +37,13 @@ export function setToken(token: string) {
   }
 }
 
+export function setToken(token: string) {
+  sessionEpoch++;
+  saveToken(token);
+}
+
 export function clearToken() {
+  sessionEpoch++;
   memoryToken = null;
   try {
     localStorage.removeItem(TOKEN_KEY);
@@ -40,6 +51,40 @@ export function clearToken() {
   } catch {
     // ignore
   }
+}
+
+/** Событие storage приходит только из другого документа. За время доставки вход мог смениться ещё раз. */
+export function watchStoredSession(changed: (signedIn: boolean) => void) {
+  function onStorage(event: StorageEvent) {
+    if (event.key !== null && event.key !== TOKEN_KEY) return;
+    let current: string | null;
+    try {
+      if (event.storageArea !== localStorage) return;
+      current = localStorage.getItem(TOKEN_KEY);
+    } catch {
+      return;
+    }
+    if (event.newValue !== current) return;
+    sessionEpoch++;
+    memoryToken = current;
+    changed(!!current);
+  }
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
+/** Новый вход меняет сессию. Обновление профиля сохраняет её, чтобы параллельный выход мог завершиться. */
+export function sessionWriter(mode: 'login' | 'current' = 'current') {
+  const token = getToken();
+  const epoch = sessionEpoch;
+  return (updated: string | null) => {
+    const current = getToken();
+    if (sessionEpoch !== epoch || (updated !== null && token !== current)) return false;
+    if (updated === null) clearToken();
+    else if (mode === 'login') setToken(updated);
+    else saveToken(updated);
+    return true;
+  };
 }
 
 /** Чтения не должны зависать дольше короткого интервала опроса; записи не ограничиваем — они могут ждать операции на нодах */
@@ -59,6 +104,7 @@ function isReadRequest(options: RequestInit): boolean {
 
 export async function fetchWithAuth(url: string, options: RequestInit = {}): Promise<Response> {
   const token = getToken();
+  const epoch = sessionEpoch;
   const headers = new Headers(options.headers || {});
 
   if (token) {
@@ -69,7 +115,7 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
   }
 
   const res = await fetch(url, { ...options, headers });
-  if (res.status === 401 && token === getToken()) {
+  if (res.status === 401 && epoch === sessionEpoch && token === getToken()) {
     clearToken();
     window.dispatchEvent(new Event('auth_unauthorized'));
   }
