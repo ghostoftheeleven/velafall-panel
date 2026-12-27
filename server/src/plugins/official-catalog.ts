@@ -1579,7 +1579,7 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
       "description": "Сирена связывает события серверов и действия администраторов в одной хронологии. Ищите по IP, пользователям, процессам и файлам, проверяйте правила на истории и сопоставляйте активность между серверами. В каждом деле доступны основания срабатывания, заметки и история действий.\n\nНа Linux можно выбрать модули SSH, контроля файлов, systemd, auditd, сети, VPN, Docker, веб-сервисов и приложений. Базовая установка включает SSH, контроль файлов и systemd. Служба имеет ограничения CPU и памяти. Ранее выбранные модули сохраняются. На Windows используются агрегированные показатели агента Velafall.\n\nСобытия хранятся в отдельной базе панели. Состояние источников, пробелы в истории, архивы и доставку уведомлений можно проверить в разделе «Инфраструктура». Импорт файлов поддерживает Syslog, веб-журналы, VPN и JSONL со своей схемой.\n\nВыгрузите дело в .sirena и продолжите разбор без доступа к панели с помощью standalone.mjs и Node.js 22.13+. Для обновления сначала установите Velafall 0.3.61 или новее и проверьте резервную копию.",
       "author": "Velafall Team",
       "category": "utility",
-      "version": "2.0.0",
+      "version": "2.1.1",
       "kind": "runtime",
       "provides": [
         "siem",
@@ -1587,6 +1587,31 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         "monitoring"
       ],
       "changelog": [
+        {
+          "version": "2.1.1",
+          "date": "2026-12-27",
+          "changes": [
+            "Вкладка Fail2ban открывается из инфраструктуры и инцидентов и сохраняется после перезагрузки страницы.",
+            "Выгрузка дела .sirena указывает актуальную версию плагина."
+          ]
+        },
+        {
+          "version": "2.1.0",
+          "date": "2026-12-26",
+          "changes": [
+            "Группы по правилам, поиск и закрытие выборки с комментарием без блокировки IP. Предпросмотр исключений, редактирование, подсети IPv4 и IPv6 и срок действия.",
+            "Инфраструктура → Fail2ban: состояние серверов, проверка SSH и поиск блокировок. Сирена сверяет адрес перед открытием инцидента и снижает повторный учёт строк SSH.",
+            "По умолчанию подтверждённый бан автоматически закрывает открытый перебор без признаков успешного входа или компрометации. Отключается в настройках реагирования."
+          ]
+        },
+        {
+          "version": "2.0.1",
+          "date": "2026-12-26",
+          "changes": [
+            "Если анализ новых событий не уложился в лимит времени, Сирена повторяет его в фоне по сохранённым данным. Раньше в такой ситуации инцидент мог быть пропущен. Повторного обращения к серверу нет, очередь переживает перезапуск панели.",
+            "При изменении правил или удалении части истории проверка продолжается по доступным данным. В диагностике видны причина и число незавершённых проверок."
+          ]
+        },
         {
           "version": "2.0.0",
           "date": "2026-12-26",
@@ -1889,10 +1914,10 @@ export const OFFICIAL_CATALOG: PluginCatalogDocument = {
         }
       ],
       "runtime": {
-        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/2b9e847368ae8ecf3c8b57ae5600ecbc534b6243/plugins/sirena/server.mjs",
-        "server_sha256": "a6bd82ce5e30f2374fca32b68ab6587e909e22ea6cc3b584251b1cc668779f67",
-        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/2b9e847368ae8ecf3c8b57ae5600ecbc534b6243/plugins/sirena/client.mjs",
-        "client_sha256": "8029ade5552e9ab37507fe445410d95524f55a9f3c820fc346187e6579b73d74"
+        "server_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/4276d6ca0d8543ab2e5869ceb3c405e9f994bb04/plugins/sirena/server.mjs",
+        "server_sha256": "f768a19f371bd343648a5a04e205b3d88c3b7443b988689102e17f966e733bac",
+        "client_url": "https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/4276d6ca0d8543ab2e5869ceb3c405e9f994bb04/plugins/sirena/client.mjs",
+        "client_sha256": "dcb6f0863c586e9ab274c6466c67d5ec33e2b4f30fc1f896236572797153d9b9"
       },
       "sdk_version": 5,
       "min_panel_version": "0.3.61",

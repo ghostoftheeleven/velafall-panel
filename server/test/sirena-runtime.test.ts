@@ -5,17 +5,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, initDatabase } from '../src/db/index.js';
 import { sirenaFile } from '../src/services/sirena-store.js';
-import { OFFICIAL_CATALOG } from '../src/plugins/official-catalog.js';
+import { OFFICIAL_CATALOG, type PluginCatalogDocument } from '../src/plugins/official-catalog.js';
 import { pluginsDir, PluginRuntime } from '../src/services/plugin-runtime.service.js';
 import { createAdminApi, type TestEnv } from './helpers/api.js';
 import { insertServer } from './helpers/db.js';
 import { startTestServer } from './test-app.js';
 
-// The SHA-512 pinned codeload package also contains the runtime. Use the
-// production loader (including SHA-256 verification) and real Express routes.
-const plugin = OFFICIAL_CATALOG.plugins.find(p => p.id === 'sirena')!;
+// The runtime and VPN extensions ship independently. Check the current
+// bundle against the panel's own SHA-256 pins in CI and sibling checkouts.
+// Standalone checkouts also exercise the older, SHA-512 pinned npm snapshot.
+const checkout = process.env.OFFICIAL_CATALOG_FILE
+  ? path.dirname(process.env.OFFICIAL_CATALOG_FILE)
+  : fileURLToPath(new URL('../../../dementia-plugins/', import.meta.url));
+const current = !!process.env.OFFICIAL_CATALOG_FILE || fs.existsSync(path.join(checkout,'plugins/sirena/server.mjs'));
+const root = current ? checkout : fileURLToPath(new URL('../node_modules/@velafall/plugin-extensions/', import.meta.url));
+const catalog: PluginCatalogDocument = current ? OFFICIAL_CATALOG : JSON.parse(fs.readFileSync(path.join(root,'catalog.json'),'utf8'));
+const plugin = catalog.plugins.find(p => p.id === 'sirena')!;
 const version = plugin.version;
-const source = fileURLToPath(new URL('../node_modules/@velafall/plugin-extensions/plugins/sirena/', import.meta.url));
+const source = path.join(root, 'plugins/sirena');
 let env: TestEnv;
 const load = () => PluginRuntime.loadPlugin('sirena', version, plugin.runtime!, {
   permissions: plugin.permissions, sdk_version: plugin.sdk_version,
@@ -38,11 +45,14 @@ afterAll(async () => {
 
 it('установленный бандл использует собственный WAL, сохраняет правила и ограничивает API по ролям', async () => {
   const {api} = createAdminApi(env, 'sirena-runtime');
-  expect(PluginRuntime.getPluginMenu('sirena').map(m => m.id)).toContain('entities');
+  const menu = PluginRuntime.getPluginMenu('sirena');
+  expect(menu.map(m => m.id)).toContain('entities');
+  if (current) expect(menu).toContainEqual(expect.objectContaining({id:'fail2ban',guestAllowed:false}));
   const call = (route: string, body?: unknown, headers?: Record<string,string>) =>
     api('/api/p/sirena/' + route, body === undefined ? 'GET' : 'POST', body, headers);
   const state = await call('sources');
   expect(state.status).toBe(200);
+  if (current) expect((await call('fail2ban')).status).toBe(200);
   expect(state.body.storage.database).toBe('dedicated');
   expect(fs.existsSync(sirenaFile)).toBe(true);
   expect(db.prepare("SELECT 1 FROM sqlite_master WHERE name GLOB 'plg_sirena_*'").get()).toBeUndefined();
@@ -65,6 +75,7 @@ it('установленный бандл использует собствен�
   const login=await api('/api/auth/login','POST',{username:'ops_sirena',password:'OperatorPassword123!'});
   expect(login.body.user.role).toBe('operator');
   const auth={Authorization:'Bearer '+login.body.token};
+  if (current) expect((await call('fail2ban',undefined,auth)).status).toBe(403);
   for (const path of ['sources','detection','packages/tool']) expect((await call(path,undefined,auth)).status).toBe(403);
   expect((await call('sources/import',{name:'blocked',format:'jsonl',text},auth)).status).toBe(403);
   const search=await call('hunt',{q:'user=demo',origin:'import'},auth);

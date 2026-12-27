@@ -5,13 +5,16 @@ import { getPluginMenu, pluginSectionCount, pluginSectionParent } from './menu';
 
 it('Сирена открывает оператору только доступные разделы текущей версии плагина', () => {
   const sections = ['overview','alerts','events','entities','rules','response','sources','security'];
-  const menu = [...sections,'analytics','nodes','ports']
+  const menu = [...sections,'analytics','nodes','ports','fail2ban']
     .map(id => ({id, label: id, guestAllowed:false}));
   const plugin = {id:'sirena', kind:'runtime' as const, category:'utility' as const, menu};
   expect(getPluginMenu(plugin, true)).toEqual([]);
   expect(getPluginMenu(plugin).map(m => m.id)).toEqual(sections);
   expect(pluginSectionParent(plugin,'ports')).toBe('sources');
   expect(pluginSectionParent(plugin,'nodes')).toBe('sources');
+  expect(pluginSectionParent(plugin,'fail2ban')).toBe('sources');
+  expect(pluginSectionParent({...plugin,menu:menu.filter(m=>m.id!=='fail2ban')},'fail2ban')).toBe('fail2ban');
+  expect(pluginSectionParent({...plugin,id:'other'},'fail2ban')).toBe('fail2ban');
   expect(pluginSectionParent(plugin,'analytics')).toBe('overview');
   expect(pluginSectionParent({...plugin, menu:menu.filter(m => m.id!=='entities')},'ports')).toBe('ports');
   expect(getPluginMenu(plugin, false, true).map(m => m.id)).toEqual(['overview','alerts','events','entities']);

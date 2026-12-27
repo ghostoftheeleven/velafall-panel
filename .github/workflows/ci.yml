@@ -33,7 +33,10 @@ jobs:
         with:
           repository: ghostoftheeleven/velafall-plugins
           path: catalog-source
-          sparse-checkout: catalog.json
+          sparse-checkout: |
+            /catalog.json
+            /plugins/sirena/server.mjs
+            /plugins/sirena/client.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - run: npm test

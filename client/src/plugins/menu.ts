@@ -88,7 +88,7 @@ type PluginMenuSource = Pick<CatalogPluginItem, 'id' | 'kind' | 'category' | 'me
 // the overview and provides local navigation for its infrastructure pages.
 export function pluginSectionParent(plugin: PluginMenuSource, section: string): string {
   if (plugin.id !== 'sirena' || !plugin.menu?.some(m => m?.id === 'entities')) return section;
-  const parent = section === 'nodes' || section === 'ports' ? 'sources' : section === 'analytics' ? 'overview' : section;
+  const parent = ['nodes', 'ports', 'fail2ban'].includes(section) ? 'sources' : section === 'analytics' ? 'overview' : section;
   return plugin.menu.some(m => m?.id === parent) && plugin.menu.some(m => m?.id === section) ? parent : section;
 }
 
