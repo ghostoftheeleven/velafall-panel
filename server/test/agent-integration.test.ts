@@ -178,7 +178,7 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
       expect(AgentJobs.supports(hostId, id)).toBe(true);
       expect(existsSync('/etc/velafall-agent-workers/amneziawg.sh')).toBe(false);
       try {
-        expect(startConversion(serverId, panelUrl).state).toBe('running');
+        expect(startConversion(serverId, panelUrl, false).state).toBe('running');
         await vi.waitFor(() => expect(conversionStatus(serverId)).toMatchObject({state:'succeeded'}), {timeout: 100000, interval: 500});
         expect(getServer(serverId)).toEqual({...before,host_id:hostId,agent_plugin_id:id});
         expect(AgentJobs.supports(hostId, id)).toBe(true);

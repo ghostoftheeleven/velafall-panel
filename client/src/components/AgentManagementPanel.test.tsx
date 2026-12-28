@@ -158,7 +158,55 @@ it('готовит локальные разрешения только для �
 });
 
 it('отличает обнаруженную службу от подтверждённого разрешения', async () => {
-  vi.mocked(hostsApi.management).mockResolvedValue({ ...info, services: [{ ...service, approved: false }] });
+  vi.mocked(hostsApi.management).mockResolvedValue({ ...info, services: [
+    { ...service, approved: false },
+    { ...service, pluginId: 'vless-reality', name: 'VLESS', container: 'vless0', approved: true },
+  ] });
   open();
-  expect(await screen.findByText(/Агент не подтвердил разрешение/)).toBeVisible();
+  const deniedRow = within((await screen.findByText('awg0')).closest('div')!.parentElement!);
+  for (const action of ['Проверить', 'Запустить', 'Остановить', 'Перезапустить'])
+    expect(deniedRow.getByText(action)).toBeDisabled();
+  expect(deniedRow.getByText('Нет разрешения на сервере. Выполните команду:')).toBeVisible();
+  expect(deniedRow.getByText('sudo velafall-agent-helper allow amneziawg awg0')).toBeVisible();
+  fireEvent.click(deniedRow.getByText('Запустить'));
+  expect(hostsApi.enqueue).not.toHaveBeenCalled();
+  const allowedRow = within(screen.getByText('vless0').closest('div')!.parentElement!);
+  for (const action of ['Проверить', 'Запустить', 'Остановить', 'Перезапустить'])
+    expect(allowedRow.getByText(action)).toBeEnabled();
+});
+
+it('показывает ручной режим один раз и только без autoPlugins', async () => {
+  open();
+  await screen.findByText('awg0');
+  expect(screen.getAllByText('Ручной режим')).toHaveLength(1);
+  expect(screen.getAllByText(/Агент управляет только службами с отдельным разрешением/)).toHaveLength(1);
+});
+
+it('не показывает ручной режим в автоматическом режиме и без управления', async () => {
+  vi.mocked(hostsApi.management).mockResolvedValue({ ...info, autoPlugins: true,
+    services: [{ ...service, approved: true }] });
+  open();
+  await screen.findByText('awg0');
+  expect(screen.queryByText('Ручной режим')).toBeNull();
+  expect(screen.queryByText(/Агент управляет только службами/)).toBeNull();
+});
+
+it('помечает установленный сервис по транспорту: агент, SSH или без пометки', async () => {
+  const worker = (pluginId: string, name: string, servers: { id: number; name: string; enabled: boolean; hasSsh?: boolean }[]) =>
+    ({ ...plugin, pluginId, name, servers });
+  vi.mocked(hostsApi.management).mockResolvedValue({ ...info, autoPlugins: true,
+    services: [
+      { serverId: 9, pluginId: 'w-ssh', name: 'W SSH', container: 'c1' },
+      { serverId: 9, pluginId: 'w-agent', name: 'W Agent', container: 'c2' },
+      { serverId: 9, pluginId: 'w-plain', name: 'W Plain', container: 'c3' },
+    ],
+    workers: [
+      worker('w-ssh', 'W SSH', [{ id: 9, name: 'srv', enabled: false, hasSsh: true }]),
+      worker('w-agent', 'W Agent', [{ id: 9, name: 'srv', enabled: true, hasSsh: true }]),
+      worker('w-plain', 'W Plain', [{ id: 9, name: 'srv', enabled: false }]),
+    ] });
+  open();
+  expect(await screen.findByText('Установлен · SSH')).toBeVisible();
+  expect(screen.getByText('Установлен · агент')).toBeVisible();
+  expect(screen.getByText('Установлен')).toBeVisible();
 });

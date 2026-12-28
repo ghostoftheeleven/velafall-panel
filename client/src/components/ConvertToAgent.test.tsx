@@ -33,19 +33,35 @@ it('предлагает перевод только локальным SSH-се
   }
 });
 
-it('по подтверждению отправляет только ID и адрес панели, после успеха обновляет сервер', async () => {
+it('по подтверждению отправляет только ID, адрес панели и автоматический режим, после успеха обновляет сервер', async () => {
   vi.mocked(hostsApi.convert).mockResolvedValue(running);
   vi.mocked(hostsApi.conversion).mockResolvedValueOnce(idle).mockResolvedValue(succeeded);
   open();
   const url = screen.getByLabelText('HTTPS-адрес панели для сервера');
   await waitFor(() => expect(url).toBeEnabled());
   expect(url).toHaveValue('https://panel.example');
+  const automatic = screen.getByRole('checkbox', {name: 'Управлять официальными плагинами из панели'});
+  expect(automatic).toBeChecked();
+  expect(automatic).toBeEnabled();
   expect(hostsApi.convert).not.toHaveBeenCalled();
   fireEvent.change(url, {target: {value:'https://public.example:8080'}});
   fireEvent.click(screen.getByText('Установить агент'));
   await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
-  expect(hostsApi.convert).toHaveBeenCalledExactlyOnceWith(14,'https://public.example:8080');
+  expect(hostsApi.convert).toHaveBeenCalledExactlyOnceWith(14,'https://public.example:8080', true);
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('без отметки отправляет ручной режим', async () => {
+  vi.mocked(hostsApi.convert).mockResolvedValue(succeeded);
+  vi.mocked(hostsApi.conversion).mockResolvedValueOnce(idle).mockResolvedValue(succeeded);
+  open();
+  const submit = screen.getByText('Установить агент');
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(hostsApi.convert).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(submit);
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  expect(hostsApi.convert).toHaveBeenCalledExactlyOnceWith(14, 'https://panel.example', false);
 });
 
 it('после потери ответа проверяет состояние вместо повторной установки', async () => {
@@ -68,20 +84,4 @@ it('наблюдает за уже начатой установкой без п
   expect(await screen.findByRole('alert')).toHaveTextContent('Нет прав sudo');
   expect(hostsApi.convert).not.toHaveBeenCalled();
   expect(changed).not.toHaveBeenCalled();
-});
-
-it('запускает перевод из списка в одно нажатие с текущим HTTPS-адресом', async () => {
-  vi.mocked(hostsApi.convert).mockResolvedValue(succeeded);
-  render(<ConvertToAgent quick server={server} onChanged={changed} />);
-  fireEvent.click(screen.getByRole('button', {name: label}));
-  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
-  expect(hostsApi.convert).toHaveBeenCalledExactlyOnceWith(14, 'https://panel.example');
-});
-
-it('при быстром переводе продолжает наблюдение за текущей установкой', async () => {
-  vi.mocked(hostsApi.conversion).mockResolvedValueOnce(running).mockResolvedValue(succeeded);
-  render(<ConvertToAgent quick server={server} onChanged={changed} />);
-  fireEvent.click(screen.getByRole('button', {name: label}));
-  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
-  expect(hostsApi.convert).not.toHaveBeenCalled();
 });

@@ -83,7 +83,9 @@ hostsRouter.get('/convert/:serverId', requireHttps, (req, res) => {
 });
 
 hostsRouter.post('/convert/:serverId', requireHttps, limitPerIp(20), (req, res) => {
-  res.status(202).json(startConversion(parseId(req.params.serverId), req.body?.panelUrl));
+  const automatic = req.body?.automatic;
+  if (automatic !== undefined && typeof automatic !== 'boolean') throw new HttpError(400, 'automatic должен быть true или false');
+  res.status(202).json(startConversion(parseId(req.params.serverId), req.body?.panelUrl, automatic === true));
 });
 
 hostsRouter.post('/invitations', requireHttps, limitPerIp(20), asyncHandler(async (req, res) => {

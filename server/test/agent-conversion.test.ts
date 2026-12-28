@@ -148,6 +148,121 @@ it('не принимает чужую регистрацию с совпада�
   expect(exec).toHaveBeenCalledTimes(1);
 });
 
+it('включает автоматическое управление плагинами только по явному флагу и без enable-plugin', async () => {
+  const id = insertServer({sshUser:'deploy'});
+  db.prepare('UPDATE servers SET protocol=? WHERE id=?').run('awg', id);
+  const before = getServer(id);
+  vi.spyOn(PluginRuntime,'agentProtocol').mockImplementation(key => key === 'amneziawg' ? 'awg' : undefined);
+  const connected = vi.spyOn(AgentJobs,'connected').mockReturnValue(false);
+  const managed = vi.spyOn(AgentJobs,'managed').mockReturnValue(false);
+  vi.spyOn(AgentJobs,'supports').mockReturnValue(true);
+  const automatic = vi.spyOn(AgentJobs,'automatic').mockReturnValue(false);
+  const commands: string[] = [];
+  let hostId = 0;
+  mockShell(async (command, options) => {
+    commands.push(command);
+    if (command.includes('agent.json')) return ok('new\n');
+    if (command.includes('--token-stdin')) {
+      hostId = enrollAgent({token:(typeof options === 'object' && options.input || '').trim(),secret:secret(),hostname:'test'}).id;
+    }
+    return ok();
+  });
+  expect((await api(path(id),'POST',{panelUrl,automatic:true},tls)).status).toBe(202);
+  await vi.waitFor(() => expect(commands.some(cmd => cmd.includes('--management --plugins'))).toBe(true));
+  expect(commands).toContain('test -x /usr/bin/python3');
+  expect(commands.find(cmd => cmd.includes('--token-stdin'))).not.toContain('--plugins');
+  expect(commands.join(' ')).not.toContain('enable-plugin');
+  expect((await status(id)).state).toBe('running');
+  connected.mockReturnValue(true);
+  managed.mockReturnValue(true);
+  automatic.mockReturnValue(true);
+  await vi.waitFor(async () => expect((await status(id)).state).toBe('succeeded'), {timeout:5000});
+  expect(getServer(id)).toEqual({...before,host_id:hostId,agent_plugin_id:'amneziawg'});
+});
+
+it('дополняет уже подключённый ручной хост автоматическим режимом', async () => {
+  const key = secret();
+  const { id: hostId } = enrollAgent({token:issueInvitation('Manual').token,secret:key,hostname:'manual'});
+  db.prepare('UPDATE hosts SET management_enabled=1 WHERE id=?').run(hostId);
+  const id = insertServer({sshUser:'deploy'});
+  db.prepare('UPDATE servers SET protocol=?,host_id=? WHERE id=?').run('awg',hostId,id);
+  const before = getServer(id);
+  vi.spyOn(PluginRuntime,'agentProtocol').mockImplementation(plugin => plugin === 'amneziawg' ? 'awg' : undefined);
+  vi.spyOn(AgentJobs,'connected').mockReturnValue(true);
+  vi.spyOn(AgentJobs,'managed').mockReturnValue(true);
+  vi.spyOn(AgentJobs,'supports').mockReturnValue(true);
+  const automatic = vi.spyOn(AgentJobs,'automatic').mockReturnValue(false);
+  const commands: string[] = [];
+  mockShell(async command => {
+    commands.push(command);
+    if (command.includes('agent.json')) return ok(hostId + ' ' + hash(key));
+    return ok();
+  });
+  expect((await api(path(id),'POST',{panelUrl,automatic:true},tls)).status).toBe(202);
+  await vi.waitFor(() => expect(commands.some(cmd => cmd.includes('--management --plugins'))).toBe(true));
+  expect(commands.join(' ')).not.toContain('enable-plugin');
+  expect((await status(id)).state).toBe('running');
+  automatic.mockReturnValue(true);
+  await vi.waitFor(async () => expect((await status(id)).state).toBe('succeeded'), {timeout:5000});
+  expect(getServer(id)).toEqual({...before,agent_plugin_id:'amneziawg'});
+});
+
+it('без флага сохраняет ручной режим и не проверяет Python 3 без исполнителя', async () => {
+  const id = insertServer({status:'uninstalled',deployedPort:null});
+  const before = getServer(id);
+  const connected = vi.spyOn(AgentJobs,'connected').mockReturnValue(false);
+  const commands: string[] = [];
+  let hostId = 0;
+  mockShell(async (command, options) => {
+    commands.push(command);
+    if (command.includes('agent.json')) return ok('new\n');
+    if (command.includes('--token-stdin')) {
+      hostId = enrollAgent({token:(typeof options === 'object' && options.input || '').trim(),secret:secret(),hostname:'test'}).id;
+    }
+    return ok();
+  });
+  expect((await start(id)).status).toBe(202);
+  await vi.waitFor(() => expect(commands.some(cmd => cmd.includes('--management'))).toBe(true));
+  const manage = commands.find(cmd => cmd.includes('--management'))!;
+  expect(manage).not.toContain('--plugins');
+  expect(manage).not.toContain('--updates');
+  expect(commands).not.toContain('test -x /usr/bin/python3');
+  db.prepare('UPDATE hosts SET management_enabled=1 WHERE id=?').run(hostId);
+  connected.mockReturnValue(true);
+  await vi.waitFor(async () => expect((await status(id)).state).toBe('succeeded'), {timeout:5000});
+  expect(getServer(id)).toEqual({...before,host_id:hostId});
+});
+
+it('при automatic без исполнителя тоже проверяет Python 3', async () => {
+  const id = insertServer({status:'uninstalled',deployedPort:null});
+  const connected = vi.spyOn(AgentJobs,'connected').mockReturnValue(false);
+  const commands: string[] = [];
+  let hostId = 0;
+  mockShell(async (command, options) => {
+    commands.push(command);
+    if (command.includes('agent.json')) return ok('new\n');
+    if (command.includes('--token-stdin')) {
+      hostId = enrollAgent({token:(typeof options === 'object' && options.input || '').trim(),secret:secret(),hostname:'test'}).id;
+    }
+    return ok();
+  });
+  expect((await api(path(id),'POST',{panelUrl,automatic:true},tls)).status).toBe(202);
+  await vi.waitFor(() => expect(commands.some(cmd => cmd.includes('--management --plugins'))).toBe(true));
+  expect(commands).toContain('test -x /usr/bin/python3');
+  db.prepare('UPDATE hosts SET management_enabled=1,auto_plugins=1 WHERE id=?').run(hostId);
+  connected.mockReturnValue(true);
+  await vi.waitFor(async () => expect((await status(id)).state).toBe('succeeded'), {timeout:5000});
+});
+
+it('отклоняет automatic не булева типа без обращения к SSH', async () => {
+  const id = insertServer();
+  const ssh = mockShell(async () => ok());
+  for (const automatic of ['true', 1, null]) {
+    expect((await api(path(id),'POST',{panelUrl,automatic},tls)).status).toBe(400);
+  }
+  expect(ssh).not.toHaveBeenCalled();
+});
+
 function legacy(windows=false, version='1.4.0', agentRelease?: string) {
   const key = secret();
   const {id} = enrollAgent({token:issueInvitation('Legacy').token,secret:key,hostname:'legacy'});

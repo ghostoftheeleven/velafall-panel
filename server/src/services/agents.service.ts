@@ -70,10 +70,10 @@ export function sshUpgradeInstaller(origin: string, windows: boolean) {
   return installerCommand(validateOrigin(origin), true, true, windows ? 'windows' : 'linux', false, true);
 }
 
-export async function conversionInstaller(origin: string) {
+export async function conversionInstaller(origin: string, automatic = false) {
   const panel = validateOrigin(origin);
   const register = await installerCommand(panel, false, true);
-  const manage = await installerCommand(panel, true, true);
+  const manage = await installerCommand(panel, true, true, 'linux', automatic);
   return { register, manage };
 }
 

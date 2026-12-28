@@ -8,11 +8,12 @@ import { useFeedback } from './ui/feedback-context';
 const standard = new Set(['amneziawg', 'vless-reality', 'privatebin', 'librespeed']);
 const endpoints = new Set(['amneziawg', 'vless-reality', 'rustdesk']);
 
-export function PluginWorkerSetup({ hostId, hostName, worker, installed, disabled, refresh }: {
+export function PluginWorkerSetup({ hostId, hostName, worker, installed, ssh, disabled, refresh }: {
   hostId: number;
   hostName: string;
   worker: PluginWorker;
   installed: boolean;
+  ssh?: boolean;
   disabled: boolean;
   refresh: () => void;
 }) {
@@ -82,7 +83,7 @@ export function PluginWorkerSetup({ hostId, hostName, worker, installed, disable
     <form className="flex flex-wrap gap-3 items-center" onSubmit={e => { e.preventDefault(); void install(); }}>
       <span className="font-semibold mr-auto">{worker.name}</span>
       {busy ? <StatusBadge tone="info">Выполняется…</StatusBadge>
-        : installed ? <StatusBadge tone="ok">{assigned ? 'Установлен · агент' : 'Установлен'}</StatusBadge>
+        : installed ? <StatusBadge tone="ok">{assigned ? 'Установлен · агент' : ssh ? 'Установлен · SSH' : 'Установлен'}</StatusBadge>
         : !ready ? <StatusBadge tone="warn">Исполнитель недоступен</StatusBadge>
         : <>
           {needsAddress && <Field label={pluginId === 'rustdesk' ? 'IP или домен для клиентов' : 'Публичный IP или домен'}

@@ -136,7 +136,7 @@ export const ServerRow = memo(function ServerRow({
               onClick={() => onFavorite(s.id)}>
               <Star size={16} fill={favorite ? 'currentColor' : 'none'} />
             </button>}
-            {canReboot && <ConvertToAgent quick server={s} onChanged={onChanged} disabled={isRebooting} />}
+            {canReboot && <ConvertToAgent server={s} onChanged={onChanged} disabled={isRebooting} />}
             {canReboot && (
               <details className="min-w-0">
                 <summary className="py-2 min-h-10 cursor-pointer text-muted">Действия</summary>

@@ -94,8 +94,8 @@ export interface AgentManagement {
 const hosts = API_BASE + '/hosts';
 
 export const hostsApi = {
-  convert: (id: number, panelUrl: string) => request<AgentConversion>(hosts + '/convert/' + id,
-    { method: 'POST', ...json({ panelUrl }) }, 'Не удалось перевести сервер на агент'),
+  convert: (id: number, panelUrl: string, automatic: boolean) => request<AgentConversion>(hosts + '/convert/' + id,
+    { method: 'POST', ...json({ panelUrl, automatic }) }, 'Не удалось перевести сервер на агент'),
   conversion: (id: number) => request<AgentConversion>(hosts + '/convert/' + id,
     { cache: 'no-store' }, 'Не удалось проверить состояние установки агента'),
   list: () => request<MonitoredHost[]>(hosts, {}, 'Не удалось получить данные мониторинга'),

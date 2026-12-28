@@ -199,11 +199,13 @@ function Management({ host, names, busy }: Props) {
     <div className="flex flex-wrap gap-2 items-center">
       {data && !error && <>
         <StatusBadge tone={data.connected ? 'ok' : 'warn'}>{data.connected ? 'WSS подключён' : 'Нет связи по WSS'}</StatusBadge>
+        {data.helper && !data.autoPlugins && <StatusBadge tone="warn">Ручной режим</StatusBadge>}
         {!data.helper && <span className="text-muted">Управление не включено на сервере</span>}
       </>}
       <IconButton aria-label="Обновить задания" disabled={submitting} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={16} /></IconButton>
     </div>
     {error ? <p role="alert" className="text-bad">{error}</p> : !data ? <p>Загрузка заданий…</p> : <>
+      {data.helper && !data.autoPlugins && <p className="text-muted">Агент управляет только службами с отдельным разрешением. Чтобы переводить плагины на агент без отдельных команд, включите автоматический режим в разделе «Настроить управление на сервере».</p>}
       {data.autoPlugins
         ? <p className="text-muted">Управление плагинами включено. {data.workers?.length
           ? 'Выберите плагин для установки на этот хост.'
@@ -212,24 +214,33 @@ function Management({ host, names, busy }: Props) {
       {data.workers?.map(worker => <PluginWorkerSetup key={worker.pluginId} worker={worker}
         hostId={host.id} hostName={host.name}
         installed={data.services.some(service => service.pluginId === worker.pluginId)}
+        ssh={data.services.some(service => service.pluginId === worker.pluginId &&
+          worker.servers.some(server => server.id === service.serverId && server.hasSsh && !server.enabled))}
         disabled={busy || submitting || !host.online || !data.connected || data.jobs.some(pending)}
         refresh={() => setRefresh(n => n + 1)} />)}
       {!data.services.length ? data.autoPlugins ? null : <p className="text-muted">Разрешите управление службой на машине или привяжите запись сервера.</p>
         : <div className="divide-y divide-line">
           {!data.connected && data.helper && <p className="text-warn">Агент получит задание после подключения, если срок ещё не истёк.</p>}
           {data.services.filter(service => !data.autoPlugins || service.approved).map(service => {
-            const disabled = busy || awaitingQueue || submitting || !data.helper || (service.serverId !== 0 && !host.serverIds.includes(service.serverId)) ||
+            const denied = data.helper && service.approved === false;
+            const disabled = busy || awaitingQueue || submitting || !data.helper || denied ||
+              (service.serverId !== 0 && !host.serverIds.includes(service.serverId)) ||
               data.jobs.some(job => pending(job) && job.target === service.container);
+            const permitted = validTarget(service.pluginId, service.container);
             return <div className="flex flex-wrap items-center gap-2 py-2" key={service.serverId + '/' + service.pluginId + '/' + service.container}>
               <div className="flex-1 min-w-0 basis-44 break-all">
                 <strong>{service.name}</strong> · {service.serverId === 0 ? 'Локальное разрешение' : names.get(service.serverId) ?? '№' + service.serverId}
                 <p className="font-mono text-xs text-muted">{service.container}</p>
-                {data.helper && service.approved === false && <p className="text-xs text-warn">
-                  Агент не подтвердил разрешение. Проверьте команду в разделе «Настроить управление на сервере».
-                </p>}
               </div>
               {(Object.keys(actions) as AgentAction[]).map(action => <Button key={action} disabled={disabled}
                 tone={action === 'stop' ? 'danger' : 'secondary'} onClick={() => submit(service, action)}>{actions[action]}</Button>)}
+              {denied && <div className="basis-full min-w-0">
+                <p className="text-xs text-warn">{permitted
+                  ? 'Нет разрешения на сервере. Выполните команду:'
+                  : 'Нет разрешения на сервере. Проверьте имя контейнера или службы.'}</p>
+                {permitted && <AgentCommand label={'Разрешить · ' + service.name + ' · ' + service.container}
+                  value={'sudo velafall-agent-helper allow ' + service.pluginId + ' ' + service.container} />}
+              </div>}
             </div>;
           })}
         </div>}

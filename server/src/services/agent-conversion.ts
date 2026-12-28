@@ -73,11 +73,11 @@ if data["panel"] != sys.argv[1]: sys.exit(42)
 print(data["id"], hashlib.sha256(data["secret"].encode()).hexdigest())' "$1"`;
 
 async function establish(server: ServerRow, origin: string, exec: SshExecFn, sudo: string,
-  register: string, progress: Progress, pluginId?: string): Promise<number> {
+  register: string, progress: Progress, pluginId: string | undefined, automatic: boolean): Promise<number> {
   const check = await exec(sudo + 'bash -c ' + shellQuote(inspect) + ' velafall ' + shellQuote(origin), {timeoutMs: 20000, maxOutputBytes:4096});
   if (check.code === 42) throw new HttpError(409, 'Агент настроен на другой адрес панели. Регистрация сохранена.');
   if (check.code !== 0) throw new HttpError(409, 'Проверьте systemd, curl, Python 3 и доступ root или sudo без пароля');
-  if (pluginId && (await exec('test -x /usr/bin/python3')).code !== 0) throw new HttpError(409, 'Для исполнителя требуется Python 3');
+  if ((pluginId || automatic) && (await exec('test -x /usr/bin/python3')).code !== 0) throw new HttpError(409, 'Для исполнителя требуется Python 3');
   ensureCurrent(server);
   const match = /^(\d+) ([0-9a-f]{64})$/.exec(check.stdout.trim());
   if (match && Number(match[1]) > 0) {
@@ -105,14 +105,14 @@ async function establish(server: ServerRow, origin: string, exec: SshExecFn, sud
   }
 }
 
-async function convert(server: ServerRow, origin: string, pluginId: string | undefined, progress: Progress) {
-  const installer = await conversionInstaller(origin);
+async function convert(server: ServerRow, origin: string, pluginId: string | undefined, progress: Progress, automatic: boolean) {
+  const installer = await conversionInstaller(origin, automatic);
   ensureCurrent(server);
   progress.message = 'Проверка SSH и регистрации на ноде';
   const credentials = getServerCredentials(server);
   const sudo = SshService.sudo(credentials);
   await SshService.withConnection(credentials, async exec => {
-    const id = await establish(server, origin, exec, sudo, installer.register, progress, pluginId);
+    const id = await establish(server, origin, exec, sudo, installer.register, progress, pluginId, automatic);
     if (activeHosts.has(id)) throw new HttpError(409, 'На этой машине уже идёт перевод на агент');
     activeHosts.add(id);
     try {
@@ -122,7 +122,8 @@ async function convert(server: ServerRow, origin: string, pluginId: string | und
       if (pluginId && db.prepare('SELECT 1 FROM servers WHERE host_id=? AND agent_plugin_id=? AND id<>?').get(id, pluginId, server.id)) {
         throw new HttpError(409, 'Исполнитель уже назначен другому серверу');
       }
-      const ready = () => AgentJobs.connected(id) && AgentJobs.managed(id) && (!pluginId || AgentJobs.supports(id, pluginId));
+      const ready = () => AgentJobs.connected(id) && AgentJobs.managed(id) && (!pluginId || AgentJobs.supports(id, pluginId)) &&
+        (!automatic || AgentJobs.automatic(id));
       if (AgentJobs.automatic(id) && pluginId && AgentJobs.connected(id) && !AgentJobs.supports(id,pluginId)) {
         throw new HttpError(409, 'Плагин недоступен на машине. Проверьте локальный запрет.');
       }
@@ -131,7 +132,7 @@ async function convert(server: ServerRow, origin: string, pluginId: string | und
         if ((await exec(installer.manage, {timeoutMs:330000, maxOutputBytes:65536})).code !== 0) {
           throw new HttpError(502, 'Не удалось включить управление. Проверьте службы velafall-agent и velafall-agent-helper на ноде.');
         }
-        if (pluginId && !AgentJobs.automatic(id)) {
+        if (pluginId && !automatic && !AgentJobs.automatic(id)) {
           ensureCurrent(server);
           progress.message = 'Установка исполнителя плагина';
           const pin = workers[pluginId];
@@ -156,7 +157,7 @@ async function convert(server: ServerRow, origin: string, pluginId: string | und
   });
 }
 
-export function startConversion(id: number, panelUrl: unknown): Progress {
+export function startConversion(id: number, panelUrl: unknown, automatic: boolean): Progress {
   const origin = validateOrigin(panelUrl);
   const server = readServer(id);
   if ((server.host_id && upgradingViaSsh(server.host_id)) || conversions.get(id)?.state === 'running' || isExclusiveBusy(id)) throw new HttpError(409, 'На сервере уже выполняется операция');
@@ -167,7 +168,7 @@ export function startConversion(id: number, panelUrl: unknown): Progress {
   if (server.deployed_port != null && !pluginId) throw new HttpError(409, 'Установите и включите официальный плагин протокола ноды');
   const job: Progress = {state:'running',message:'Подготовка проверенной сборки агента'};
   conversions.set(id, job);
-  void trackActivity(() => runExclusive(id, () => convert(server, origin, pluginId, job))).then(() => {
+  void trackActivity(() => runExclusive(id, () => convert(server, origin, pluginId, job, automatic))).then(() => {
     job.state = 'succeeded';
     job.message = 'Агент подключён, данные SSH сохранены';
   }, error => {
