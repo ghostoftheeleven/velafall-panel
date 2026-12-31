@@ -34,6 +34,9 @@ export function unregisterTestAwgRuntime(): void {
  * регистрирует protocol provider, которым пользуется ядро.
  */
 export async function installOfficialAwgRuntime(): Promise<void> {
+  // These suites start without createTestApp. Activate the actual distribution
+  // only here, after the suite selected its isolated data directory.
+  await import('../../src/features/network.js');
   unregisterTestAwgRuntime();
   const url = process.env.VELAFALL_OFFICIAL_PLUGINS_URL?.trim() || OFFICIAL_CATALOG_URL;
   const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
@@ -43,7 +46,9 @@ export async function installOfficialAwgRuntime(): Promise<void> {
   if (!plugin?.runtime?.server_url || !plugin.runtime.server_sha256) {
     throw new Error('В официальном каталоге нет runtime-бандла amneziawg');
   }
-  await PluginRuntime.installBundles(plugin.id, plugin.version, plugin.runtime);
+  await PluginRuntime.installBundles(plugin.id, plugin.version, plugin.runtime, undefined, {
+    sdk_version: plugin.sdk_version, permissions: plugin.permissions,
+  });
   if (!PluginRuntime.hasProtocolProvider('awg')) {
     throw new Error('Плагин amneziawg не зарегистрировал protocol provider awg');
   }

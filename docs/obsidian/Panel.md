@@ -33,6 +33,10 @@ flowchart LR
 | Карточка и сервисы | [machines.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/inventory/machines.ts) формирует данные машины. [services.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/inventory/services.ts) собирает экземпляры. |
 | Тихие процессы | [background.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/background.ts) задаёт расписания. При переносе панель ставит работу на паузу. |
 
+## Как проверяется полная поставка
+
+Тесты с реальными контейнерами поднимают отдельную БД. Перед загрузкой официального модуля они подключают тот же набор функций, что и обычная установка. У проверки ядра свой запуск без расширений. [Общий тест каталога](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/test/official-inventory.test.ts) проверяет контрольные суммы и совместную работу установленных модулей без подключения к рабочим машинам.
+
 ## Где закреплены зависимости
 
 [Серверный lock-файл](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/package-lock.json) фиксирует точные версии библиотек. При проверке 0.3.66 обновлены ws для соединений и node-forge для работы с сертификатами. Граница между ядром и плагинами при этом не менялась.
