@@ -49,7 +49,8 @@ function sortValue(card: ServerCard, sort: ServerSort): number {
   if ('hostname' in card) {
     const metrics = card.metrics;
     if (sort === 'disk' && metrics?.diskTotalBytes) return -100 * (1 - metrics.diskFreeBytes / metrics.diskTotalBytes);
-    return Number.MAX_VALUE; // load1 агента не является процентом загрузки ЦП.
+    if (sort === 'cpu' && metrics?.cpuPercent != null && card.online) return -metrics.cpuPercent;
+    return Number.MAX_VALUE;
   }
   const percent = sort === 'cpu' ? card.metrics?.cpu_percent : card.metrics?.disk_percent;
   return percent == null ? Number.MAX_VALUE : -percent;

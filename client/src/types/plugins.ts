@@ -78,6 +78,7 @@ export interface CatalogPluginItem {
   installed_permissions?: PluginPermission[];
   update_available: boolean;
   has_client_bundle?: boolean;
+  requires_full_build?: boolean;
   menu?: CatalogPluginMenuItem[];
 }
 

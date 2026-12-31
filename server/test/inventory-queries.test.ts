@@ -1,3 +1,4 @@
+import '../src/features/network.js';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
 import { agentServices } from '../src/services/agent-management.js';

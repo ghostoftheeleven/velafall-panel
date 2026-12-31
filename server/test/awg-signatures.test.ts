@@ -156,7 +156,7 @@ describe('API пресетов и сохранение I1–I5', () => {
     vi.restoreAllMocks();
   });
 
-  const newServer = (host: string) => ({ name: 'S', host, ssh_password: 'super-secret-ssh-password' });
+  const newServer = (host: string) => ({ protocol: 'awg', name: 'S', host, ssh_password: 'super-secret-ssh-password' });
 
   it('POST /awg-signature проверяет пресет и домен', async () => {
     expect((await admin.api('/api/servers/awg-signature', 'POST', { preset: 'http', domain: 'example.com' })).status).toBe(400);

@@ -82,6 +82,20 @@ export interface PanelEvent {
 }
 export interface EventsPage { items: PanelEvent[]; total: number }
 
+export interface ServiceInstance {
+  server_id: number | null;
+  plugin_id: string;
+  id?: string;
+  name?: string;
+  version?: string | null;
+  plugin_version?: string | null;
+  status: string;
+  updated_at: string | null;
+  source?: 'docker' | 'runtime' | 'protocol' | 'badge';
+  transport?: 'panel' | 'partner' | 'agent' | 'ssh' | null;
+  detail?: string | null;
+}
+
 export interface Overview {
   monitors: { up: number; total: number };
   hour: number;
@@ -89,7 +103,8 @@ export interface Overview {
   traffic: { hour: number; rx: number; tx: number }[];
   payments: (Pick<ProviderItem, 'name' | 'amount' | 'currency' | 'next_due' | 'days_left'> & { annual: boolean })[];
   backups: { enabled: boolean; last: string | null; verified: string | null; failed: boolean; verificationFailed: boolean };
-  services: { server_id: number | null; plugin_id: string; status: string; updated_at: string | null }[];
+  service_inventory?: number;
+  services: ServiceInstance[];
 }
 
 export interface TelegramSettings {

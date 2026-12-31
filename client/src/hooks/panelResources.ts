@@ -9,7 +9,7 @@ export type PanelDataResource = keyof typeof resourceLabels;
 export type PanelDataResourceErrors = Partial<Record<PanelDataResource, string>>;
 
 /** Области сигнала live описывают изменения, а не список запросов один к одному. */
-export async function readPanelResources(admin: boolean, scopes?: ReadonlySet<string>) {
+export async function readPanelResources(admin: boolean, scopes?: ReadonlySet<string>, withNetwork = true) {
   const full = !scopes || scopes.has('other');
   const requested: PanelDataResource[] = [];
   const errors: PanelDataResourceErrors = {};
@@ -27,8 +27,8 @@ export async function readPanelResources(admin: boolean, scopes?: ReadonlySet<st
   // Разделы VPN читают клиентов самостоятельно. Изменение клиента влияет и на общие счётчики.
   const [servers, subscribers, bridges, settings, migration, panelIp, plugins] = await Promise.all([
     read('servers', api.getServers, 'servers', 'clients', 'bridges'),
-    read('subscribers', api.getSubscribers, 'subscribers', 'clients'),
-    read('bridges', api.getBridges, 'bridges'),
+    withNetwork && api.getSubscribers ? read('subscribers', api.getSubscribers, 'subscribers', 'clients') : undefined,
+    withNetwork && api.getBridges ? read('bridges', api.getBridges, 'bridges') : undefined,
     read('settings', api.getSettings, 'settings', 'security'),
     admin ? read('migration', api.getMigrationStatus, 'migration') : undefined,
     admin ? read('panelIp', api.getPanelIp, 'security') : undefined,

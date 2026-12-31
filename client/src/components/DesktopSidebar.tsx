@@ -113,9 +113,10 @@ export function DesktopSidebar({
       </button>}
     </div>
     <nav id="desktop-navigation" aria-label="Разделы панели" className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-4">
-      {group('Сеть')}
+      {group('Инфраструктура')}
+      {group('Плагины')}
       {plugins.length > 0 && <div aria-label="Установленные плагины" className="space-y-0.5">
-        {!compact && <div className="mb-1.5 px-2.5 text-xs font-medium text-faint">Плагины</div>}
+
         {plugins.map(plugin => {
           const active = activePluginId === plugin.id;
           const menu = active && !compact ? getPluginMenu(plugin, readOnly, operator) : [];
@@ -135,6 +136,7 @@ export function DesktopSidebar({
           </Fragment>;
         })}
       </div>}
+      {group('Эксплуатация')}
       {group('Система')}
     </nav>
     <div className="border-t border-line p-3 space-y-2">

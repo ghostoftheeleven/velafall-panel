@@ -1,13 +1,13 @@
 # Совместимость трёх репозиториев
 
-Панель (`dementia-panel`), официальный каталог плагинов и расширений (`dementia-plugins`) и агент (`velafall-agent`) выпускаются независимо, но связаны контрактами. Эта таблица помогает выбрать порядок обновления и понять, какая версия с какой работает.
+Панель (`velafall-panel`), официальный каталог плагинов и расширений (`velafall-plugins`) и агент (`velafall-agent`) выпускаются независимо, но связаны контрактами. Эта таблица помогает выбрать порядок обновления и понять, какая версия с какой работает.
 
 | Компонент | Источник версии | Текущее значение |
 |---|---|---|
-| Velafall Panel | `package.json` (корень) | 0.3.64 |
-| Расширения VPN (`@velafall/plugin-extensions`) | `dementia-plugins/package.json` | 1.5.1 |
+| Velafall Panel | `package.json` (корень) | 0.3.66 |
+| Расширения VPN (`@velafall/plugin-extensions`) | `velafall-plugins/package.json` | 1.5.1 |
 | Каталог плагинов | `catalog.json`, поле `version` у каждого плагина | см. `catalog.json` |
-| Velafall Agent | `velafall-agent/VERSION` | 1.6.2 |
+| Velafall Agent | `velafall-agent/VERSION` | 1.6.3 |
 
 ## Связи
 
@@ -15,17 +15,17 @@
 
 - `server/package.json` и `client/package.json` закрепляют один и тот же архив `@velafall/plugin-extensions` по коммиту: `https://codeload.github.com/ghostoftheeleven/velafall-plugins/tar.gz/<sha>`.
 - После смены закрепления выполните `npm ci` в обоих проектах: каталоги `src/extensions` и сценарии развёртывания VPN генерируются заново (`scripts/extensions.mjs`).
-- Исходники расширений правятся только в `dementia-plugins` (`plugins/{amneziawg,vless-reality}/panel`, `shared/vpn`), а не в сгенерированных каталогах панели.
+- Исходники расширений правятся только в `velafall-plugins` (`plugins/{amneziawg,vless-reality}/panel`, `shared/vpn`), а не в сгенерированных каталогах панели.
 
 ### Панель ↔ каталог плагинов
 
-При подготовке выпуска скопируйте опубликованный `dementia-plugins/catalog.json` в `server/src/plugins/catalog.snapshot.json`. Модуль `server/src/plugins/official-catalog.ts` экспортирует его как `OFFICIAL_CATALOG`. Тест `server/test/plugins.test.ts` сверяет весь снимок с соседним `dementia-plugins/catalog.json`. В CI путь к каталогу из официального репозитория задаёт `OFFICIAL_CATALOG_FILE`.
+При подготовке выпуска скопируйте опубликованный `velafall-plugins/catalog.json` в `server/src/plugins/catalog.snapshot.json`. Модуль `server/src/plugins/official-catalog.ts` экспортирует его как `OFFICIAL_CATALOG`. Тест `server/test/plugins.test.ts` сверяет весь снимок с соседним `velafall-plugins/catalog.json`. В CI путь к каталогу из официального репозитория задаёт `OFFICIAL_CATALOG_FILE`.
 
 Для интеграционного теста Сирены рядом с этим файлом нужны `plugins/sirena/server.mjs` и `plugins/sirena/client.mjs`. Загрузчик сверяет их SHA-256 со снимком панели. В отдельной копии панели без соседнего репозитория и без `OFFICIAL_CATALOG_FILE` тест использует бандлы и каталог из одного закреплённого архива расширений.
 
 - Каталог читается панелью с официального репозитория (`catalog.json`) и обновляется без релиза панели. URL бандлов и их SHA-256 закреплены в манифесте плагина.
 - Установленный манифест фиксируется в `installed_plugins.manifest_json`: операции на нодах не берут свежее описание из каталога.
-- Предел возможностей плагина задаёт `CURRENT_PLUGIN_SDK_VERSION` (`server/src/plugins/catalog.ts`, сейчас 6). Плагин с `sdk_version` больше предела панель отклоняет с просьбой обновить панель. Официальные runtime-плагины каталога сейчас объявляют SDK v5 и работают на панели с поддержкой v5/v6.
+- Предел возможностей плагина задаёт `CURRENT_PLUGIN_SDK_VERSION` (`server/src/plugins/catalog.ts`, сейчас 6). Плагин с `sdk_version` больше предела панель отклоняет с просьбой обновить панель. RustDesk 2.4.0 объявляет SDK v6 и требует панель 0.3.66. Остальные runtime-плагины каталога объявляют SDK v5.
 - Перед установкой новой версии плагина панель показывает diff разрешений; откат доступен в истории версий.
 
 ### Панель ↔ агент
@@ -48,15 +48,19 @@
 ## Проверки контрактов
 
 ```bash
-# в dementia-panel
+# в velafall-panel
 cd server && npx tsc --noEmit && npm test
 cd ../client && npx tsc -b && npm test
 
-# в dementia-plugins (нужен актуальный origin/main для сравнения каталога)
+# в velafall-plugins (нужен актуальный origin/main для сравнения каталога)
 CATALOG_BASE_SHA=$(git rev-parse origin/main) node scripts/check-catalog.mjs
 node --test scripts/*.test.mjs
-npx tsx scripts/check-panel-contract.mjs <путь к dementia-panel>
+npx tsx scripts/check-panel-contract.mjs <путь к velafall-panel>
 
 # в velafall-agent
 go test ./... && go vet ./...
 ```
+
+## Профили исполнителей
+
+Источник — `contracts/workers.json` в Plugins. Снимок `server/src/features/worker-contract.json` сверяется через `npm run check:workers` с описанием сборки, каталогом и списком поддерживаемых агентом исполнителей. Сам агент независимо проверяет свой локальный список в Go-тесте. Контракт не заменяет проверку SHA-256 и не расширяет права на ноде. Для возвращения к предыдущему пакету сохраняются требования выше. Новые метрики и сведения о версиях файлов доступны с агентом 1.6.3. Перерегистрация не нужна.

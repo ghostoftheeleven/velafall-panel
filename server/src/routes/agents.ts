@@ -1,3 +1,5 @@
+import { changeGroupInterval, agentOperations, beginRollout, changeRollout, rolloutStatus } from '../services/agent-fleet.js';
+import { hostHistory, setLimits } from '../monitoring/host-metrics.js';
 import { activePlugins } from '../plugins/installed.js';
 import { prepareAgentNode } from '../services/agent-node.js';
 import { enqueueControl } from '../services/agent-controls.js';
@@ -78,6 +80,30 @@ hostsRouter.get('/', (req, res) => {
   res.json(listHosts());
 });
 
+hostsRouter.get('/operations', (_req, res) => {
+  res.json({ items: agentOperations(), rollout: rolloutStatus() });
+});
+
+function confirmed(body: unknown, fields: string[]) {
+  if (!body || typeof body !== 'object' || (body as { confirm?: boolean }).confirm !== true ||
+      Object.keys(body).some(field => field !== 'confirm' && !fields.includes(field))) {
+    throw new HttpError(400, 'Проверьте параметры и подтвердите операцию');
+  }
+}
+
+hostsRouter.post('/interval', requireHttps, (req, res) => {
+  confirmed(req.body, ['ids','intervalSeconds']);
+  res.json(changeGroupInterval(req.body.ids, req.body.intervalSeconds));
+});
+hostsRouter.post('/rollout', requireHttps, limitPerIp(30), (req, res) => {
+  confirmed(req.body, ['ids']);
+  res.status(202).json(beginRollout(req.body.ids));
+});
+hostsRouter.post('/rollout/:id', requireHttps, limitPerIp(30), (req, res) => {
+  confirmed(req.body, ['issued','action']);
+  res.json(changeRollout(req.params.id, req.body.issued, req.body.action));
+});
+
 hostsRouter.get('/convert/:serverId', requireHttps, (req, res) => {
   res.json(conversionStatus(parseId(req.params.serverId)));
 });
@@ -91,6 +117,15 @@ hostsRouter.post('/convert/:serverId', requireHttps, limitPerIp(20), (req, res) 
 hostsRouter.post('/invitations', requireHttps, limitPerIp(20), asyncHandler(async (req, res) => {
   res.status(201).json(await createInvitation(req.body, () => res.destroyed));
 }));
+
+hostsRouter.get('/:id/metrics', (req, res) => {
+  res.json(hostHistory(parseId(req.params.id), req.query.range ?? '24h'));
+});
+
+hostsRouter.put('/:id/limits', (req, res) => {
+  setLimits(parseId(req.params.id), req.body);
+  res.json({ success: true });
+});
 
 hostsRouter.patch('/:id', (req, res) => {
   changeInterval(parseId(req.params.id), req.body.intervalSeconds);

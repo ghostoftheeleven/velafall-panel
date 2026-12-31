@@ -347,3 +347,16 @@ describe('обновление ресурсов панели', () => {
     }
   });
 });
+
+it('не запрашивает сетевые списки до входа на карту и очищает при выходе', async () => {
+  const {result,rerender}=renderHook(({withNetwork})=>usePanelData({user:admin,withNetwork}),{initialProps:{withNetwork:false}});
+  await waitFor(()=>expect(result.current.loading).toBe(false));
+  expect(api.getSubscribers).not.toHaveBeenCalled();
+  expect(api.getBridges).not.toHaveBeenCalled();
+  rerender({withNetwork:true});
+  await waitFor(()=>expect(result.current.bridges).toHaveLength(1));
+  expect(result.current.subscribers).toHaveLength(1);
+  rerender({withNetwork:false});
+  expect(result.current.subscribers).toHaveLength(0);
+  expect(result.current.bridges).toHaveLength(0);
+});

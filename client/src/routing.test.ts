@@ -108,3 +108,11 @@ describe('hash routing', () => {
     })).toBe('#/security');
   });
 });
+
+it('сохраняет фокус машины и страницу настроек только для допустимых адресов', () => {
+  for (const hash of ['#/plugins/rustdesk?server=2', '#/plugins/stalwart-mail/main?server=19', '#/security/backups', '#/security/notifications']) {
+    expect(hashForRoute(parseHashRoute(hash))).toBe(hash);
+  }
+  expect(hashForRoute(parseHashRoute('#/plugins/rustdesk?server=-7'))).toBe('#/plugins/rustdesk');
+  expect(hashForRoute(parseHashRoute('#/security/other'))).toBe('#/security');
+});

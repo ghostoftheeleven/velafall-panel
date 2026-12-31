@@ -31,6 +31,12 @@ export function prepare(root, workspace, pkg, commit) {
   for (const [name, path] of modules) {
     copySources(join(pkg, path, workspace), join(generated, name));
   }
+  const contract = JSON.parse(readFileSync(join(project, 'server/src/features/worker-contract.json'), 'utf8'));
+  if (contract.abi !== 1) throw new Error('Unsupported worker ABI');
+  if (workspace === 'client') {
+    writeFileSync(join(generated, 'workers.ts'),
+      'export const workerProfiles = ' + JSON.stringify(contract.profiles) + ' as const;\n');
+  }
   if (workspace === 'server') {
     for (const [name, script] of [['vpn', 'deploy-bridge.sh'], ['amneziawg', 'update-awg.sh']]) {
       const src = join(pkg, modules.get(name), 'scripts', script);
@@ -40,7 +46,7 @@ export function prepare(root, workspace, pkg, commit) {
       copyFileSync(src, dest);
     }
     const workers = {};
-    for (const id of ['amneziawg', 'vless-reality', 'rustdesk', 'adguard-home', 'stalwart-mail', 'privatebin', 'librespeed', 'midnight-protocol', 'caddy-manager', 'sirena']) {
+    for (const id of Object.keys(contract.profiles)) {
       const file = join(pkg, 'plugins', id, 'worker.sh');
       if (!existsSync(file)) continue;
       if (!lstatSync(file).isFile()) throw new Error('Invalid worker ' + id);

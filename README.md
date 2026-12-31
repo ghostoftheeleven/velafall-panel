@@ -123,3 +123,7 @@ npm run dev:client   # Фронтенд :3000
 | Безопасность, бэкапы, Cloudflare, перенос, Windows | [docs/security.md](docs/security.md), [docs/backups.md](docs/backups.md), [docs/cloudflare.md](docs/cloudflare.md), [docs/migration.md](docs/migration.md), [docs/windows.md](docs/windows.md) |
 | HTTP API, тесты и история версий | [docs/api.md](docs/api.md), [docs/testing.md](docs/testing.md), [CHANGELOG.md](CHANGELOG.md) |
 | Совместимость панели, плагинов и агента | [docs/compatibility.md](docs/compatibility.md) |
+
+## Отдельная сборка ядра и карта проекта
+
+В чистом репозитории выполните `npm run build:core` и `npm run check:core` для независимой сборки без архива расширений. Обычные установщики сохраняют полную поставку. [Различия сборок и карта Obsidian](docs/core.md) · [Архитектура](docs/architecture.md) · [Агенты](docs/node-management.md).

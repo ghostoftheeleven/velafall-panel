@@ -1,3 +1,4 @@
+import { requiresFullBuild } from '../features/index.js';
 import { db } from '../db/index.js';
 import type { PluginManifest, PluginPermission } from './official-catalog.js';
 import { VERSION_RE, compareVersions } from '../services/plugin-manifest.js';
@@ -14,6 +15,7 @@ export interface CatalogPluginItem extends PluginManifest {
   repo_name: string;
   repo_builtin: boolean;
   installed: boolean;
+  requires_full_build?: boolean;
   enabled: boolean;
   installed_version: string | null;
   /** Версия Plugin SDK установленного манифеста (для сравнения при обновлении) */
@@ -89,6 +91,7 @@ export function catalogItem({ manifest, repo, installed, pinned, local }: Catalo
     repo_name: repo.name,
     repo_builtin: repo.builtin,
     installed: Boolean(installed),
+    ...(requiresFullBuild(manifest.id) ? { requires_full_build: true } : {}),
     enabled: Boolean(installed?.enabled),
     installed_version: installed?.version ?? null,
     update_available: Boolean(!local && installed && compareVersions(manifest.version, installed.version) > 0),
@@ -108,7 +111,7 @@ export function getCatalogOverview() {
   return {
     catalog: Array.from(entries.values(), catalogItem),
     repos,
-    installed_ids: rows.filter(row => row.enabled === 1).map(row => row.id),
+    installed_ids: rows.filter(row => row.enabled === 1 && !requiresFullBuild(row.id)).map(row => row.id),
   };
 }
 
@@ -128,9 +131,9 @@ export function getPlugin(id: string): CatalogPluginItem {
 
 export function getInstalledIds(): string[] {
   const rows = db.prepare('SELECT id FROM installed_plugins WHERE enabled = 1').all() as unknown as { id: string }[];
-  return rows.map((r) => r.id);
+  return rows.map((r) => r.id).filter(id => !requiresFullBuild(id));
 }
 
 export function isEnabled(id: string): boolean {
-  return Boolean(db.prepare('SELECT 1 FROM installed_plugins WHERE id = ? AND enabled = 1').get(id));
+  return !requiresFullBuild(id) && Boolean(db.prepare('SELECT 1 FROM installed_plugins WHERE id = ? AND enabled = 1').get(id));
 }

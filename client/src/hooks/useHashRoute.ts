@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
-import type { AppTab } from '../navigation';
+import type { AppTab, SecurityGroup } from '../navigation';
 import type { PluginSectionId } from '../plugins/menu';
 import { DEFAULT_ROUTE, hashForRoute, parseHashRoute, type AppRouteState } from '../routing';
 
 interface HashRouteActions {
   canOpen?: (tab: AppTab, pluginId: string | null) => boolean;
+  setSecurityGroup?: (group: SecurityGroup) => void;
+  setPluginServerId?: (id?: number) => void;
   setActiveTab: (tab: AppTab) => void;
   setSelectedServerId: (id: number | null) => void;
   setActivePluginId: (id: string | null) => void;
@@ -35,6 +37,8 @@ export function useHashRoute(state: AppRouteState, actions: HashRouteActions): A
     const applyHashRoute = () => {
       const route = allowedRoute(parseHashRoute(window.location.hash), actionsRef.current);
       actionsRef.current.setActiveTab(route.activeTab);
+      actionsRef.current.setPluginServerId?.(route.pluginServerId);
+      if (route.activeTab === 'security') actionsRef.current.setSecurityGroup?.(route.securityGroup ?? 'protection');
       actionsRef.current.setSelectedServerId(route.selectedServerId);
       actionsRef.current.setActivePluginId(route.activePluginId);
       actionsRef.current.setActivePluginSection(route.activePluginSection);

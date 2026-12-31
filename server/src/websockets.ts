@@ -1,3 +1,4 @@
+import { features } from './features/index.js';
 import http from 'node:http';
 import type { TLSSocket } from 'node:tls';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -5,7 +6,6 @@ import { AuthService, type SessionUser } from './services/auth.service.js';
 import { AgentJobs } from './services/agent-jobs.js';
 import { LiveService } from './services/live.service.js';
 import { MigrationService } from './services/migration.service.js';
-import { ProvisionService } from './services/provision.service.js';
 import { SslService } from './services/ssl.service.js';
 import { HttpError } from './utils/http.js';
 import { trackActivity } from './services/activity.js';
@@ -103,9 +103,11 @@ export function createWebSockets() {
           if (MigrationService.isBackgroundPaused()) {
             return send(ws, { type: 'error', message: 'Идёт перенос панели на другой сервер: установка недоступна. Завершите или отмените перенос.' });
           }
+          const install = features.install;
+          if (!install) throw new HttpError(409, 'В сборке нет поставщика установки');
           send(ws, { type: 'log', data: `Запуск задачи установки для сервера #${msg.serverId}...\r\n` });
           const result = await trackActivity(() =>
-            ProvisionService.installServer(msg.serverId, (logChunk) => send(ws, { type: 'log', data: logChunk })));
+            install(msg.serverId, (logChunk) => send(ws, { type: 'log', data: logChunk })));
           send(ws, { type: 'install_finished', result });
           LiveService.notify();
         }

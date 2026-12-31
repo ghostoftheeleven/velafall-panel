@@ -1,4 +1,5 @@
-import { extensionFor } from '../extensions/vpn/providers';
+import { CORE_GROUPS } from '../navigation';
+import { profile } from '#profile/index';
 import type { NavigationPrefs } from '../uiPreferences';
 import React, { useState } from 'react';
 import {
@@ -110,7 +111,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const addAction = !readOnly && !isOperator && (activeTab === 'servers' || (activeTab === 'overview' && servers.length > 0))
     ? { label: 'Сервер', onClick: onAddServer }
-    : !readOnly && !isOperator && extensionFor(activePlugin?.id) && currentPluginSectionItem?.id === 'subscribers'
+    : !readOnly && !isOperator && profile.extensionFor?.(activePlugin?.id) && currentPluginSectionItem?.id === 'subscribers'
       ? { label: 'Пользователь', onClick: onAddSubscriber }
       : null;
 
@@ -226,8 +227,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           <nav aria-label="Разделы панели (меню)" className="space-y-1">
-            {(['Сеть', 'Система'] as const).map(group => <div key={group}>
-              <div className="px-3 pt-2 pb-1 text-xs font-medium text-faint">{group === 'Сеть' ? 'Инфраструктура' : group}</div>
+            {CORE_GROUPS.filter(group => coreTabs.some(t => t.group === group)).map(group => <div key={group}>
+              <div className="px-3 pt-2 pb-1 text-xs font-medium text-faint">{group}</div>
               {coreTabs.filter(t => t.group === group).map(({ id, label, icon: Icon }) => {
                 const active = activeTab === id && (id !== 'servers' || selectedServer === null);
                 return (
@@ -250,7 +251,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {visibleCatalogPlugins.length > 0 && (
             <div className="pt-2 border-t border-line space-y-1" aria-label="Плагины (меню)">
-              <div className="px-3 text-xs font-medium text-faint">Плагины</div>
+              <div className="px-3 text-xs font-medium text-faint">Установленные плагины</div>
               {visibleCatalogPlugins.map((plugin) => {
                 const Icon = getPluginIcon(plugin);
                 const isPluginActive = activeTab === 'plugin' && activePluginId === plugin.id;

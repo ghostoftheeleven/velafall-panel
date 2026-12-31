@@ -51,7 +51,7 @@ describe('гостевой режим интерфейса', () => {
     expect(screen.queryByRole('button', { name: /Нода/ })).toBeNull();
     expect(screen.queryByTitle(/Учётная запись/)).toBeNull();
     expect(screen.getByText('Гость')).toBeInTheDocument();
-    expect(screen.queryByText('Безопасность')).toBeNull();
+    expect(screen.queryByText('Настройки')).toBeNull();
     expect(screen.queryByText('Оформление подписки')).toBeNull();
     expect(screen.getByRole('button', { name: 'Серверы' })).toBeInTheDocument();
   });

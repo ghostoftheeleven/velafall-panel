@@ -1,3 +1,4 @@
+import { features } from '../features/index.js';
 import net from 'node:net';
 import { db, getSetting, setSetting, transaction } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
@@ -192,30 +193,7 @@ export class PanelAddressService {
       });
     });
 
-    // Вне SslService.exclusive: сверка резервного домена сама берёт эту очередь
-    const bridges = db.prepare('SELECT id, name, status FROM bridges WHERE panel_forward = 1').all() as any[];
-    if (bridges.length) {
-      const { BridgeService } = await import('./bridge.service.js');
-      for (const b of bridges) {
-        if (b.status === 'uninstalled') continue;
-        const result = await BridgeService.requestApply(b.id);
-        steps.push({ ok: result.success, title: `Мост «${b.name}»`, detail: result.success ? `пересылает панель на ${ip}` : `правила не применены: ${result.error}` });
-      }
-    }
-    if (getSetting('failover_domain')) {
-      const { FailoverService } = await import('./failover.service.js');
-      await FailoverService.reconcile();
-      // Пустой набор не публикуется намеренно; иначе опубликованные записи должны совпасть с нужными (ошибка могла остаться от прошлого раза)
-      const desired = FailoverService.desiredIps();
-      const published = FailoverService.status().published;
-      const synced = desired.length === 0 || (desired.length === published.length && desired.every((a) => published.includes(a)));
-      const error = getSetting('failover_error');
-      steps.push({
-        ok: synced,
-        title: `Резервный домен ${getSetting('failover_domain')}`,
-        detail: synced ? 'адреса обновлены' : (error ?? 'опубликованные записи не совпадают с нужными — проверьте резервный домен'),
-      });
-    }
+    await features.onAddress?.(ip, steps);
     if (steps.length === 0) steps.push({ ok: true, title: 'Адрес сохранён', detail: 'от IP панели пока ничего не зависит' });
 
     EventService.log(steps.every((s) => s.ok) ? 'info' : 'warning', 'panel.ip_updated', `IP панели обновлён: ${previous ?? '—'} → ${ip}`);

@@ -1,3 +1,4 @@
+import '../src/features/network.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:https';
@@ -526,4 +527,23 @@ it('будит только нужный агент для обновления 
     setSetting('agent_latest_release', null);
     resetAgentReleaseCache();
   }
+});
+
+it.each([
+  [false, undefined, 'unverified'],
+  [true, {}, 'download'],
+  [true, { rustdesk: 'b'.repeat(64) }, 'download'],
+  [false, { rustdesk: 'b'.repeat(64) }, 'outdated'],
+  [false, { rustdesk: 'a'.repeat(64) }, 'ready'],
+] as const)('проверяет доступность исполнителя до задания, автоматический режим %s, данные %j', async (autoPlugins,workerPins,expected) => {
+  const ws = await open();
+  ws.send(JSON.stringify({ type:'auth',token:secret,managed:true,pluginTasks:['rustdesk'],autoPlugins,workerPins }));
+  expect(await frame(ws)).toEqual({type:'ready',hostId:1});
+  expect(AgentJobs.workerStatus(1,'rustdesk','a'.repeat(64))).toBe(expected);
+  expect(AgentJobs.workerStatus(1,'other','a'.repeat(64))).toBe('not_allowed');
+  if (expected==='outdated') {
+    await expect(AgentJobs.task(1,serverId,'rustdesk','inspect',{},()=>true,'a'.repeat(64))).rejects.toMatchObject({status:409});
+    expect(AgentJobs.list(1)).toEqual([]);
+  }
+  ws.terminate();
 });

@@ -1,8 +1,8 @@
 import React from 'react';
 import { Info } from 'lucide-react';
 import type { Bridge, CatalogPluginItem, Server, Subscriber } from '../types';
-import { extensionFor } from '../extensions/vpn/providers';
-import { Workspace } from '../extensions/vpn/Workspace';
+import { profile } from '#profile/index';
+import { Workspace, ChooseProfile } from '#profile/views';
 import { getPluginIcon, pluginSectionCount, resolvePluginSection, type PluginSectionId } from '../plugins/menu';
 import { ExternalPluginMount } from './plugins/ExternalPluginMount';
 import { Button } from './ui/Controls';
@@ -14,6 +14,7 @@ export interface PluginWorkspaceViewProps {
   role?: 'admin' | 'guest' | 'operator';
   plugin: CatalogPluginItem;
   activeSection: PluginSectionId;
+  focusServerId?: number;
   readOnly?: boolean;
   servers: Server[];
   bridges: Bridge[];
@@ -39,7 +40,7 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) =
     onSelectSection, onOpenCatalog, onOpenServer, onInstallServer, onEditParams, onChanged } = props;
   const { menu, current, section } = resolvePluginSection(plugin, activeSection, readOnly, props.role === 'operator');
   const currentSection = current?.id ?? 'instances';
-  const hasExtension = !!extensionFor(plugin.id);
+  const hasExtension = !!profile.extensionFor?.(plugin.id);
   const externalNodesSection = currentSection === 'nodes' && hasExtension;
   const customRuntimeWorkspace = plugin.kind === 'runtime' && !hasExtension;
   const externalWorkspace = menu.length > 0 && plugin.has_client_bundle &&
@@ -48,8 +49,9 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) =
   const runtime = externalWorkspace ? (
     <ExternalPluginMount
       plugin={plugin}
+      focusServerId={props.focusServerId}
       role={props.role}
-      servers={servers}
+      servers={externalNodesSection ? servers.filter(server => server.protocol !== null) : servers}
       readOnly={readOnly}
       onOpenServer={onOpenServer}
       onInstallServer={onInstallServer}
@@ -102,9 +104,9 @@ export const PluginWorkspaceView: React.FC<PluginWorkspaceViewProps> = (props) =
       </header>
 
       <div className="module-content min-w-0 flex-1 space-y-4">
-        {/* Содержимое выбранной функции плагина */}
+        {ChooseProfile && externalNodesSection && !readOnly && props.role !== 'operator' && <ChooseProfile {...props} />}
         <React.Suspense fallback={<div className="py-16 text-center text-xs text-faint">Загрузка раздела…</div>}>
-          {hasExtension ? (
+          {hasExtension && Workspace ? (
             <Workspace {...props} activeSection={currentSection}>{runtime}</Workspace>
           ) : runtime ?? (plugin.kind === 'docker-service' ? (
             <DockerPluginInstances key={plugin.id} plugin={plugin} servers={servers} readOnly={readOnly} onOpenServer={onOpenServer} />

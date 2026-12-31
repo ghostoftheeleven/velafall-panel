@@ -5,8 +5,8 @@ import { listBackupOperations } from '../services/backup-operations.js';
 import { UpdateService } from '../services/update.service.js';
 import { BackupService } from '../services/backup.service.js';
 import { ProviderService } from '../services/provider.service.js';
-import { PluginRuntime } from '../services/plugin-runtime.service.js';
-import { HttpError } from '../utils/http.js';
+import { serviceInventory } from '../inventory/services.js';
+import { HttpError, parseId } from '../utils/http.js';
 
 export const overviewRouter = Router();
 
@@ -34,17 +34,14 @@ overviewRouter.get('/', (req: AuthenticatedRequest, res) => {
       failed: !!getSetting('backup_last_error'),
       verificationFailed: !!backup.last_verify_error || (backup.mirror && !!backup.mirror_status.last_verify_error),
     },
-    services: [
-      ...db.prepare(`
-        SELECT server_id,plugin_id,status,updated_at FROM server_plugin_instances ORDER BY server_id,plugin_id
-      `).all() as object[],
-      ...PluginRuntime.getDeclaredServices().map(({ serverId, ...service }) => ({
-        ...service,
-        server_id: serverId ?? null,
-        updated_at: null,
-      })),
-    ],
+    services: serviceInventory(),
+    service_inventory: 1,
   });
+});
+
+overviewRouter.get('/services/:id', (req: AuthenticatedRequest, res) => {
+  if (req.user?.role !== 'admin' || req.apiKey) throw new HttpError(403, 'Обзор доступен администратору');
+  res.json(serviceInventory(Date.now(), parseId(req.params.id)));
 });
 
 overviewRouter.get('/operations', (req: AuthenticatedRequest, res) => {

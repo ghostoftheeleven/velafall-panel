@@ -1,3 +1,4 @@
+import { features } from '../features/index.js';
 import { parseId } from '../utils/http.js';
 import { recordSettings, listSettingsHistory, previewSettings, commentSettings, parseScope } from '../services/settings-history.js';
 import { Router } from 'express';
@@ -5,7 +6,6 @@ import net from 'node:net';
 import { getSetting, setSetting, transaction } from '../db/index.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { asyncHandler, HttpError } from '../utils/http.js';
-import { FailoverService } from '../services/failover.service.js';
 import { buildDiagnosticsReport, getDatabaseStats, runDatabaseMaintenance } from '../services/diagnostics.service.js';
 import { buildOpenApiSpec } from '../services/openapi.service.js';
 import { PANEL_VERSION } from '../services/version.service.js';
@@ -25,7 +25,7 @@ export interface PanelSettings {
 function readSettings(): PanelSettings {
   return {
     public_url: getSetting('public_url') || '',
-    subscription_url: FailoverService.subscriptionBaseUrl() || '',
+    subscription_url: features.subscriptionBase?.() || '',
     client_dns: getSetting('client_dns') || '1.1.1.1, 8.8.8.8',
     client_mtu: Number(getSetting('client_mtu')) || 1280,
   };

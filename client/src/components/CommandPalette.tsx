@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Puzzle, Search, X } from 'lucide-react';
 import type { CatalogPluginItem, Server } from '../types';
-import { CORE_TABS, GUEST_CORE_TABS, OPERATOR_CORE_TABS, type CoreTabId } from '../navigation';
+import { settingsGroups, CORE_TABS, GUEST_CORE_TABS, OPERATOR_CORE_TABS, type CoreTabId } from '../navigation';
 import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator } from '../serverHealth';
 import { getPluginIcon, pluginRoutes } from '../plugins/menu';
 import { countryName } from '../utils';
@@ -21,6 +21,7 @@ type PaletteItem =
       title: string;
       subtitle: string;
       tab: CoreTabId;
+      href?: string;
     }
   | {
       kind: 'plugin';
@@ -117,15 +118,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         tab: tab.id,
       }));
 
+    if (!readOnly && !operator && q.length >= 2) {
+      for (const [group, label] of settingsGroups) {
+        if (matches(q, [label])) tabItems.push({ kind: 'tab', tab: 'security', title: label,
+          key: 'settings-' + group, subtitle: 'Настройки', href: '#/security/' + group });
+      }
+    }
     const plugins = installedCatalogPlugins.filter((plugin) => !operator || plugin.id === 'sirena');
     // Вложенные страницы можно открыть по имени, не заполняя ими начальный список.
     const sections = q.length < 2 ? [] : plugins.flatMap((plugin) => {
       const routes = pluginRoutes(plugin, readOnly, operator);
-      return routes.filter(route => route.parent && matches(q, [route.label])).map((route): PaletteItem => ({
+      return routes.filter(route => matches(q, [route.label])).map((route): PaletteItem => ({
         kind: 'plugin',
         key: `section-${plugin.id}-${route.id}`,
         title: route.label,
-        subtitle: `${plugin.name} → ${routes.find(item => item.id === route.parent)?.label}`,
+        subtitle: route.parent ? `${plugin.name} → ${routes.find(item => item.id === route.parent)?.label}` : plugin.name,
         plugin,
         section: route.id,
       }));
@@ -155,6 +162,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const activate = (item: PaletteItem) => {
     onClose();
     if (item.kind === 'server') onSelectServer(item.server.id);
+    else if (item.kind === 'tab' && item.href) window.location.hash = item.href;
     else if (item.kind === 'tab') onSelectTab(item.tab);
     else if (item.section) onSelectPlugin(item.plugin.id, item.section);
     else onSelectPlugin(item.plugin.id);

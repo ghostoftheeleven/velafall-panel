@@ -1,4 +1,4 @@
-import { extensionFor } from '../extensions/vpn/providers';
+import { profile } from '#profile/index';
 import { useMetricTime } from '../hooks/useMetricTime';
 import { useState } from 'react';
 import { RefreshCw, Activity, CircleAlert, ArrowDown, ArrowUp, ArrowUpRight, GripVertical, SlidersHorizontal } from 'lucide-react';
@@ -7,13 +7,14 @@ import { hostsApi } from '../api/hosts';
 import { useFavorites, usePreference } from '../hooks/usePreference';
 import { usePeriodicRead } from '../hooks/usePeriodicRead';
 import { serverIndicator, serverReachable, freshMetrics, SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL } from '../serverHealth';
-import type { CatalogPluginItem, Overview, Server } from '../types';
+import type { CatalogPluginItem, Server } from '../types';
 import { parseServerDate } from '../utils';
 import { eventLink } from '../overview';
-import { Traffic } from '../extensions/vpn/Traffic';
+import { Traffic } from '#profile/views';
 import { FleetLoad } from './FleetLoad';
 import { Strata } from './Strata';
-import { Field } from './ui/Controls';
+import { inventoryRows, needsAttention } from '../services/inventory';
+import { ServiceList } from './ServiceList';
 import { PluginWidgetsRow } from './PluginWidgetsRow';
 
 type Props = { onBackups?: () => void; owner: string; servers: Server[]; onAddServer: () => void; plugins: CatalogPluginItem[]; servicesOnly: boolean };
@@ -30,52 +31,6 @@ const date = (value: string | null) => value ? parseServerDate(value).toLocaleSt
 const row = 'flex items-center justify-between py-2.5 gap-3 text-sm border-b border-line last:border-0 hover:text-info min-w-0';
 const muted = 'text-xs text-muted leading-relaxed';
 const readRecent = () => api.getEvents({ limit: 6 });
-
-function Services({ data, servers, plugins }: Pick<Props, 'servers' | 'plugins'> & { data: Overview }) {
-  const [query, setQuery] = useState('');
-  const pluginById = new Map(plugins.map(p => [p.id, p]));
-  const hosts = new Map(servers.map(s => [s.id, s]));
-  const labels: Record<string, string> = { running: 'Работает', error: 'Ошибка', stopped: 'Остановлен', missing: 'Не найден', installed: 'Установлен' };
-  const existingKeys = new Set<string>();
-  const rows = data.services.map(item => {
-    const plugin = pluginById.get(item.plugin_id);
-    existingKeys.add(`${item.server_id}:${item.plugin_id.toLowerCase()}`);
-    if (plugin?.name) existingKeys.add(`${item.server_id}:${plugin.name.toLowerCase()}`);
-    // Сервис, объявленный runtime-плагином, может быть не привязан к серверу (server_id = null): ссылка на «№null» уводила бы не туда
-    const serverName = item.server_id === null ? null : hosts.get(item.server_id)?.name;
-    return { id: item.server_id, name: plugin?.name ?? item.plugin_id, version: plugin?.installed_version,
-      where: serverName ?? (item.server_id === null ? 'Панель' : `№${item.server_id}`),
-      status: labels[item.status] ?? 'Неизвестно', time: date(item.updated_at),
-      href: item.server_id === null ? '#/plugins' : `#/servers/${item.server_id}` };
-  });
-  for (const server of servers) {
-    for (const name of server.plugin_badges ?? []) {
-      const plugin = plugins.find(p => p.name === name);
-      if (existingKeys.has(`${server.id}:${name.toLowerCase()}`) || (plugin && existingKeys.has(`${server.id}:${plugin.id.toLowerCase()}`))) {
-        continue;
-      }
-      rows.push({ id: server.id, name, version: plugin?.installed_version, status: 'Отмечен плагином', time: '—', where: server.name,
-        href: plugin?.has_client_bundle ? `#/plugins/${plugin.id}` : `#/servers/${server.id}` });
-    }
-  }
-  const visible = rows.filter(s => [s.name, s.where, s.status].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
-  return <div className="space-y-4">
-    <div className="flex flex-wrap gap-3 items-center">
-      <Field type="search" aria-label="Поиск сервисов" placeholder="Сервис, сервер или состояние" value={query} onChange={e => setQuery(e.target.value)}
-        className="flex-1 min-w-0 w-full max-w-lg rounded-lg border border-line bg-paper px-3 py-2.5 text-sm" />
-      <a href="#/plugins" className="rounded-lg btn-press bg-brand text-on-accent px-4 py-2.5 text-sm">Каталог плагинов</a>
-    </div>
-    <p className={muted}>Показано: {visible.length}. Версия относится к плагину панели. Отметка runtime-плагина не подтверждает работу контейнера.</p>
-    <div className="bg-card border border-line rounded-xl px-4">
-      {visible.map((s, i) => <a key={`${s.id}:${s.name}:${i}`} href={s.href} className={`${row} grid grid-cols-1 md:grid-cols-[2fr_2fr_2fr_1fr_2fr_auto]`}>
-        <strong className="truncate">{s.name}</strong><span className="truncate">{s.where}</span>
-        <span className={s.status === 'Работает' ? 'text-ok' : s.status === 'Ошибка' ? 'text-bad' : 'text-muted'}>{s.status}</span>
-        <span className="text-xs font-mono">{s.version ?? '—'}</span><span className={muted}>{s.time}</span><ArrowUpRight className="hidden md:block" size={15} />
-      </a>)}
-      {!visible.length && <p className="py-6 text-muted text-sm">{rows.length ? 'Ничего не найдено.' : 'Нет зарегистрированных экземпляров. Откройте сервер, чтобы настроить сервис.'}</p>}
-    </div>
-  </div>;
-}
 
 function AgentSummary() {
   const { data, error, reload } = usePeriodicRead(hostsApi.list);
@@ -116,7 +71,7 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
   const [saved, setLayout] = usePreference<typeof defaults | null>(`dementia.dashboard.${owner}`, null, blocks =>
     Array.isArray(blocks) && blocks.length === defaults.length && new Set(blocks.map(b => b.id)).size === defaults.length &&
     blocks.every(b => Object.hasOwn(headings, b.id) && typeof b.wide === 'boolean' && typeof b.hidden === 'boolean'));
-  const hasVpn = plugins.some(plugin => extensionFor(plugin.id));
+  const hasVpn = plugins.some(plugin => profile.extensionFor?.(plugin.id));
   const layout = saved ?? defaults.map(b => b.id === 'traffic' ? { ...b, hidden: !hasVpn } : b);
   const move = (from: number, to: number) => {
     if (!layout[from] || !layout[to]) return;
@@ -125,7 +80,8 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
     setLayout(next);
   };
   const loadError = error && <div role="alert" className="text-sm text-bad">{error} <button className="underline" onClick={reload}>Повторить</button></div>;
-  if (servicesOnly) return <>{loadError}{data ? <Services data={data} servers={servers} plugins={plugins} /> : !error && 'Загрузка сервисов…'}</>;
+  const services = data ? inventoryRows(data, servers, plugins) : [];
+  if (servicesOnly) return <>{loadError}{data ? <ServiceList services={services} servers={servers} plugins={plugins} /> : !error && 'Загрузка сервисов…'}</>;
   const attention = servers.filter(s => ['warn', 'bad'].includes(serverIndicator(s)) || s.needs_sync || s.needs_apply)
     .sort((a, b) => Number(serverIndicator(b) === 'bad') - Number(serverIndicator(a) === 'bad'));
   const offlineCount = attention.filter(s => serverIndicator(s) === 'bad').length;
@@ -135,7 +91,7 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
   const monitors = data?.monitors;
   const monitorIssue = monitors && monitors.up < monitors.total;
   const backupIssue = backup?.failed || backup?.verificationFailed;
-  const serviceProblems = data?.services.filter(service => ['error', 'missing', 'stopped'].includes(service.status)) ?? [];
+  const serviceProblems = services.filter(needsAttention);
   const issues = [
     ...attention.map(server => {
       const indicator = serverIndicator(server);
@@ -144,13 +100,13 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
         : indicator === 'bad' || indicator === 'warn' ? SERVER_INDICATOR_LABEL[indicator] : 'Ждёт применения изменений';
       return { title: server.name, reason, href: `#/servers/${server.id}`, action: 'Открыть сервер' };
     }),
-    ...(serviceProblems.length ? [{ title: 'Сервисы', reason: `Остановлены, отсутствуют или с ошибкой: ${serviceProblems.length}`, href: '#/services', action: 'Проверить сервисы' }] : []),
+    ...(serviceProblems.length ? [{ title: 'Сервисы', reason: `Требуют проверки: ${serviceProblems.length}`, href: '#/services', action: 'Проверить сервисы' }] : []),
     ...(monitorIssue ? [{ title: 'Мониторинг', reason: `В норме ${monitors.up} из ${monitors.total}`, href: '#/uptime', action: 'К проверкам' }] : []),
-    ...(backupIssue ? [{ title: 'Резервные копии', reason: backup?.failed ? 'Ошибка копирования' : 'Ошибка проверки', href: '#/security', action: 'К настройкам' }] : []),
+    ...(backupIssue ? [{ title: 'Резервные копии', reason: backup?.failed ? 'Ошибка копирования' : 'Ошибка проверки', href: '#/security/backups', action: 'К настройкам' }] : []),
     ...(updates ? [{ title: 'Обновления плагинов', reason: String(updates), href: '#/plugins', action: 'Открыть каталог' }] : []),
   ];
   const [lead, ...rest] = issues;
-  const visible = layout.filter(b => !b.hidden && (b.id !== 'attention' || lead || !servers.length)
+  const visible = layout.filter(b => (b.id !== 'traffic' || !!Traffic) && !b.hidden && (b.id !== 'attention' || lead || !servers.length)
     && (b.id !== 'widgets' || plugins.length));
   const showGraph = servers.length > 0 && visible[0]?.id === 'traffic' && !visible[0].wide;
   const form = new Intl.PluralRules('ru').select(servers.length);
@@ -172,14 +128,14 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
           </h2>
           {lead && <p className="mb-4 text-sm text-muted">{lead.reason}</p>}
           {!servers.length && !lead && <p className="mb-4 text-sm text-muted">Выберите Linux или Windows и скопируйте скрипт установки агента.</p>}
-          {(lead || servers.length > 0) && <a onClick={lead?.href === '#/security' ? onBackups : undefined} href={lead?.href ?? '#/servers'} className={actionClass}>
+          {(lead || servers.length > 0) && <a onClick={lead?.href === '#/security/backups' ? onBackups : undefined} href={lead?.href ?? '#/servers'} className={actionClass}>
             {lead?.action ?? 'К серверам'} <ArrowUpRight size={16} />
           </a>}
           {!servers.length && <button onClick={onAddServer} className={actionClass + ' ml-1'}>Добавить сервер</button>}
         </div>
         {rest.length > 0 && <details className="mt-3 text-sm text-muted">
           <summary className="cursor-pointer py-2">Ещё требуют внимания: {rest.length}</summary>
-          {rest.map(issue => <a onClick={issue.href === '#/security' ? onBackups : undefined} key={issue.href} className={row} href={issue.href}>
+          {rest.map(issue => <a onClick={issue.href === '#/security/backups' ? onBackups : undefined} key={issue.href} className={row} href={issue.href}>
             <span className="truncate">{issue.title}</span><span>{issue.reason}</span>
           </a>)}
         </details>}
@@ -196,13 +152,13 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
       </a>) : <a className={muted} href="#/servers">Отметьте звёздочкой сервер в списке</a>;
     }
     if (!data) return <p className={muted}>{error ? 'Нет данных' : 'Загрузка…'}</p>;
-    if (id === 'traffic') return <Traffic data={data} />;
+    if (id === 'traffic') return Traffic && <Traffic data={data} />;
     if (id === 'payments') return data.payments.length ? data.payments.map((p, i) =>
       <a className={row} href="#/providers" key={i}><span className="truncate">{p.name}</span>
         <span className="text-right shrink-0 text-xs"><span className={p.days_left! < 4 ? 'text-warn' : 'text-muted'}>{p.days_left === 0 ? 'Сегодня' : p.next_due}</span>
           {p.amount !== null && <span className="block font-mono">{(p.amount * (p.annual ? 12 : 1)).toLocaleString('ru-RU')} {p.currency}</span>}</span></a>)
       : <a href="#/providers" className={muted}>Указать даты оплаты у провайдеров</a>;
-    return backup && <a onClick={onBackups} href="#/security" className="block space-y-3 text-sm">
+    return backup && <a onClick={onBackups} href="#/security/backups" className="block space-y-3 text-sm">
       <p className={backup.enabled ? 'text-ok' : 'text-warn'}>{backup.enabled ? 'По расписанию' : 'Автокопирование выключено'}</p>
       <p>Загрузка: {date(backup.last)}</p><p>Проверка: {date(backup.verified)}</p>
       {(backup.failed || backup.verificationFailed) && <p className="text-warn">Открыть настройки и проверить ошибки</p>}
@@ -212,7 +168,7 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
   const summary = [
     { label: 'Мониторинг', href: '#/uptime', warning: monitorIssue,
       value: monitors?.total ? `${monitors.up} из ${monitors.total} в норме` : 'Нет проверок' },
-    { label: 'Резервная копия', href: '#/security', warning: backupIssue, action: onBackups,
+    { label: 'Резервная копия', href: '#/security/backups', warning: backupIssue, action: onBackups,
       value: backup?.failed ? 'Ошибка копирования' : backup?.verificationFailed ? 'Ошибка проверки'
         : backup?.last ? date(backup.last) : backup?.enabled ? 'По расписанию' : 'Нет расписания' },
     { label: 'Ближайший платёж', href: '#/providers', warning: payment?.days_left != null && payment.days_left < 4,
@@ -220,7 +176,7 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
   ];
   return <div className="space-y-5">
     <section aria-label="Обзор сети" className="space-y-4">
-      <Strata servers={servers} plugins={plugins} owner={owner} now={now} data={error ? undefined : data}
+      <Strata servers={servers} plugins={plugins} owner={owner} now={now} data={error || !data ? undefined : { ...data, services }}
         title={title} issues={issues.length} attention={lead?.href} />
       {offlineCount > 0 && lead && <a href={lead.href}
         className="flex items-center gap-3 bg-bad-soft text-bad p-3 rounded-lg text-sm hover:underline">
@@ -264,7 +220,7 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
       <button className="flex items-center gap-2 min-h-10 text-sm text-brand" onClick={reload}>
         <RefreshCw size={15} /> Обновить сводку
       </button>
-      {layout.map((b, i) => <div key={b.id} draggable onDragStart={e => e.dataTransfer.setData('text/plain', String(i))}
+      {layout.map((b, i) => b.id === 'traffic' && !Traffic ? null : <div key={b.id} draggable onDragStart={e => e.dataTransfer.setData('text/plain', String(i))}
         onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); move(parseInt(e.dataTransfer.getData('text/plain'), 10), i); }}
         className="flex items-center gap-2 text-xs flex-wrap border-b border-line py-1">
         <GripVertical size={15} className="cursor-grab text-faint" />

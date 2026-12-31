@@ -13,6 +13,8 @@ vi.mock('/plugin-assets/sirena/client.mjs?v=2.2.0', () => ({
 }));
 
 interface RuntimeContext {
+  focusServerId?: number;
+  onMonitorSite?: (serverId: number, domain: string, port?: number) => void;
   servers: Server[];
   getServers(): Server[];
   onOpenServer(id: number): void;
@@ -222,6 +224,24 @@ describe('ExternalPluginMount', () => {
     const label = plugin.menu!.find(m => m.id === parent)!.label;
     expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByText(section + '/' + parent)).toBeVisible();
+  });
+
+  it('передаёт фокус и открывает только черновик проверки для существующего сервера', async () => {
+    runtime.mount.mockImplementation(() => runtime.unmount);
+    const server = {id: 18, name: 'Riga', remote_panel_id: null} as Server;
+    const props = workspaceProps({ plugin, activeSection: 'main', servers: [server], role: 'admin', focusServerId: 18 });
+    const {rerender} = render(<FeedbackProvider><PluginWorkspaceView {...props} /></FeedbackProvider>);
+    await waitFor(() => expect(runtime.mount).toHaveBeenCalledOnce());
+    const ctx = runtime.mount.mock.calls[0][1];
+    expect(ctx.focusServerId).toBe(18);
+    act(() => ctx.onMonitorSite?.(20,'example.org'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => ctx.onMonitorSite?.(18,'example.org',8443));
+    expect(screen.getByDisplayValue('https://example.org:8443/')).toBeVisible();
+    expect(screen.getByLabelText('Название')).toHaveValue('example.org');
+    rerender(<FeedbackProvider><PluginWorkspaceView {...props} servers={[]} /></FeedbackProvider>);
+    expect(await screen.findByText(/Сервер №18 недоступен/)).toBeVisible();
+    expect(runtime.unmount).toHaveBeenCalledOnce();
   });
 
   it('сохраняет черновик при обновлении каталога и заменяет модуль после установки новой версии', async () => {

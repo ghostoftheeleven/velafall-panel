@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Activity, Layers, List, SlidersHorizontal } from 'lucide-react';
 import { api } from '../api';
-import { providerFor, extensionFor } from '../extensions/vpn/providers';
+import { profile } from '#profile/index';
 import { usePeriodicRead } from '../hooks/usePeriodicRead';
 import { usePreference } from '../hooks/usePreference';
 import { getPluginIcon } from '../plugins/menu';
@@ -16,10 +16,7 @@ type Props = {
   servers: Server[]; plugins: CatalogPluginItem[]; data?: Overview;
   now: number; owner: string; title: string; issues: number; attention?: string;
 };
-const labels: Record<string, string> = {
-  running: 'Работает', error: 'Ошибка', stopped: 'Остановлен', missing: 'Не найден', installed: 'Установлен',
-  online: 'В сети', offline: 'Нет связи', installing: 'Установка', badge: 'Отметка', disabled: 'Отключён',
-};
+import { groupServices, serviceHref, stateNames as labels } from '../services/inventory';
 const tones = ['text-brand', 'text-ok', 'text-warn', 'text-violet'];
 
 function Resources({ history, server, now, index }: {
@@ -66,7 +63,7 @@ function Matrix({ servers: all, data, plugins, owner, now }: Props) {
     v => Array.isArray(v) && v.every(id => typeof id === 'string'));
   const { data: history, error } = useHistory(compact ? '' : ids);
   const series = new Map(history?.servers.map(s => [s.server_id, s.points]));
-  const services = new Map(data?.services.map(s => [`${s.server_id}:${s.plugin_id}`, s.status]));
+  const services = groupServices(data?.services ?? []);
   const control = 'inline-flex items-center gap-2 min-h-10 rounded-lg btn-press border border-line px-3 text-sm hover:bg-soft aria-pressed:text-brand';
   return <>
     <div className="flex items-center flex-wrap gap-2">
@@ -111,13 +108,17 @@ function Matrix({ servers: all, data, plugins, owner, now }: Props) {
                 <span data-plugin={p.id} className="plugin-glyph"><Icon size={18} /></span>{p.name}
               </a></th>
               {servers.map(s => {
-                const vpn = extensionFor(p.id) && s.status && s.status !== 'uninstalled' && providerFor(s.protocol).id === p.id;
-                const state = p.enabled === false ? 'disabled' : vpn ? s.status :
-                  services.get(`${s.id}:${p.id}`) ?? (s.plugin_badges?.includes(p.name) ? 'badge' : '');
+                const vpn = profile.extensionFor?.(p.id) && s.status && s.status !== 'uninstalled' && s.protocol && profile.providerFor?.(s.protocol)?.id === p.id;
+                const items = services.get(`${s.id}:${p.id}`) ?? [];
+                const first = items[0];
+                const state = p.enabled === false ? 'disabled' : first?.source === 'badge' ? 'badge' :
+                  first?.status ?? (vpn ? s.status : '');
                 const dot = ['running', 'online'].includes(state) ? 'bg-ok' :
-                  ['error', 'offline', 'missing'].includes(state) ? 'bg-bad' : state === 'stopped' ? 'bg-warn' : 'bg-muted';
-                return <td key={s.id}><a href={`#/servers/${s.id}`} title={`${s.name} · ${p.name}`}>
+                  ['error', 'offline', 'missing'].includes(state) ? 'bg-bad' : ['stopped', 'degraded'].includes(state) ? 'bg-warn' : 'bg-muted';
+                const title = [s.name, p.name, ...items.map(item => item.detail)].filter(Boolean).join(' · ');
+                return <td key={s.id}><a href={first ? serviceHref(first, p) : '#/servers/' + s.id} title={title}>
                   {state ? <><span className={`inline-block size-2 rounded-full mr-2 ${dot}`} />
+                    {items.length > 1 && <span className="font-mono">{items.length} · </span>}
                     {vpn && state === 'online' && s.client_count != null ? `${s.client_count} кл.` : labels[state] ?? 'Неизвестно'}
                   </> : <span className="text-muted">—</span>}
                 </a></td>;

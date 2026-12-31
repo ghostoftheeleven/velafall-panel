@@ -320,6 +320,44 @@ describe('Plugin SDK v6: health, services, tasks и lifecycle', () => {
     expect((await admin.api('/api/plugins/sdk6-health-services/health')).status).toBe(404);
   });
 
+  it('различает серверы и компоненты одного плагина, отмечает устаревшие данные и удаляет нужный экземпляр', async () => {
+    await loadRuntime('sdk6-inventory', captureContextCode('__inventoryCtx'), { sdk_version: 6, permissions: ['services:register'] });
+    const ctx = (globalThis as Record<string, any>).__inventoryCtx;
+    const base = { name: 'Почта', id: 'mail', status: 'running' };
+    ctx.services.register({ ...base, serverId: 7 });
+    ctx.services.register({ ...base, serverId: 8 });
+    ctx.services.register({ ...base, name: 'Веб-почта', id: 'web', serverId: 7, status: 'degraded' });
+    ctx.services.register({ ...base, serverId: 8, observedAt: '2021-01-01T00:00:00Z', staleAfterSeconds: 60 });
+    const list = async () => (await admin.api('/api/overview')).body.services.filter((s: {plugin_id:string}) => s.plugin_id === 'sdk6-inventory');
+    const rows = await list();
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toMatchObject({ server_id: 8, status: 'unknown', detail: 'Нет свежей проверки' });
+    expect((await admin.api('/api/overview/services/7')).body.filter((s: {plugin_id:string}) => s.plugin_id === 'sdk6-inventory')).toHaveLength(2);
+    ctx.services.unregister('mail', 7);
+    expect(await list()).toHaveLength(2);
+    expect((await list())[0].server_id).toBe(8);
+    await PluginRuntime.unloadPlugin('sdk6-inventory');
+    expect(await list()).toHaveLength(0);
+    delete (globalThis as Record<string,unknown>).__inventoryCtx;
+  });
+
+  it('локальные адреса принадлежат плагину, из пользовательских данных выходят только допустимые поля', async () => {
+    await loadRuntime('sdk6-endpoints', captureContextCode('__endpointsCtx'), { sdk_version: 6, permissions: ['lifecycle'] });
+    const ctx = (globalThis as Record<string, any>).__endpointsCtx;
+    const id = Number(db.prepare("INSERT INTO servers(name,host) VALUES ('one','localhost')").run().lastInsertRowid);
+    ctx.registerLocalEndpoints((serverId:number) => serverId === id ? [
+      { id:'web', name:'Web', port:1234, scheme:'https', credentials:'private-value', host:'external.example' },
+      { id:'bad', name:'Private', port:99999 },
+    ] : []);
+    expect(ctx.getLocalEndpoints(id).services).toEqual([]);
+    const out = PluginRuntime.localEndpoints(id,'reader');
+    expect(out.services).toContainEqual({id:'web',name:'Web',port:1234,scheme:'https',source:'runtime',pluginId:'sdk6-endpoints'});
+    expect(JSON.stringify(out)).not.toMatch(/external.example|private-value|99999/);
+    await PluginRuntime.unloadPlugin('sdk6-endpoints');
+    expect(PluginRuntime.localEndpoints(id,'reader').providers).not.toContain('sdk6-endpoints');
+    delete (globalThis as Record<string, unknown>).__endpointsCtx;
+  });
+
   it('tasks.run пропускает работу на паузе переноса и выполняет её в обычном состоянии', async () => {
     await loadRuntime('sdk6-tasks', captureContextCode('__sdk6TasksCtx'), {
       sdk_version: 6,

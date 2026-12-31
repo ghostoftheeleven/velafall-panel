@@ -1,9 +1,11 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  resolve: { alias: { '#profile': fileURLToPath(new URL(process.env.VELAFALL_CORE === '1' ? './src/features/core' : './src/features/network', import.meta.url)) } },
   build: {
     // Шрифты и прочие файлы — только отдельными файлами: CSP панели (font-src 'self') блокирует data:-ссылки
     assetsInlineLimit: 0,

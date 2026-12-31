@@ -130,7 +130,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     const drawer = screen.getByRole('dialog', { name: 'Меню разделов' });
     const nav = within(drawer).getByRole('navigation', { name: 'Разделы панели (меню)' });
     expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Сводка', 'Серверы', 'Мои сервисы', 'Мониторинг', 'Провайдеры', 'Каталог плагинов', 'Операции', 'События', 'Безопасность', 'Документация',
+      'Сводка', 'Серверы', 'Мои сервисы', 'Мониторинг', 'Провайдеры', 'Каталог плагинов', 'Операции', 'События', 'Настройки', 'Документация',
     ]);
     expect(within(nav).getByRole('button', { name: 'Серверы' })).toHaveAttribute('aria-current', 'page');
     // Функции AmneziaWG не лежат в навигации ядра
@@ -183,7 +183,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     setup(true);
     fireEvent.click(screen.getByRole('button', { name: 'Меню разделов' }));
     const drawer = screen.getByRole('dialog');
-    expect(within(drawer).queryByRole('button', { name: 'Безопасность' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: 'Настройки' })).toBeNull();
     expect(within(drawer).queryByRole('button', { name: 'Провайдеры' })).toBeNull();
     expect(within(drawer).queryByRole('button', { name: 'Мониторинг' })).toBeNull();
     expect(within(drawer).queryByRole('button', { name: /Учётная запись/ })).toBeNull();
@@ -214,7 +214,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     const sirena = { ...awgPlugin, id: 'sirena', name: 'Сирена', kind: 'runtime' as const };
     setup(false, [awgPlugin, sirena], operator);
     const sidebar = within(screen.getByRole('complementary'));
-    expect(sidebar.queryByRole('button', { name: 'Безопасность' })).toBeNull();
+    expect(sidebar.queryByRole('button', { name: 'Настройки' })).toBeNull();
     expect(sidebar.queryByRole('button', { name: 'AmneziaWG' })).toBeNull();
     expect(sidebar.getByRole('button', { name: 'Сирена' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Меню разделов' }));
@@ -225,7 +225,7 @@ describe('Navbar: разделение ядра панели и меню пла�
       'Серверы', 'Мониторинг', 'Каталог плагинов', 'События', 'Документация',
     ]);
     expect(within(nav).queryByRole('button', { name: 'Провайдеры' })).toBeNull();
-    expect(within(nav).queryByRole('button', { name: 'Безопасность' })).toBeNull();
+    expect(within(nav).queryByRole('button', { name: 'Настройки' })).toBeNull();
     expect(within(nav).queryByRole('button', { name: 'Операции' })).toBeNull();
 
     const pluginsBox = within(drawer).getByLabelText('Плагины (меню)');
@@ -325,7 +325,7 @@ describe('Navbar: разделение ядра панели и меню пла�
     const top = screen.getByRole('navigation', { name: 'Разделы панели' });
     expect(within(top).getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual([
       'Сводка', 'Мониторинг', 'Провайдеры', 'Каталог плагинов',
-      'Операции', 'События', 'Безопасность', 'Документация',
+      'Операции', 'События', 'Настройки', 'Документация',
     ]);
     expect(screen.getByRole('button', { name: 'Каталог плагинов' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Установленные плагины')).toBeNull();

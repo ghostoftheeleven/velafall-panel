@@ -1,6 +1,6 @@
 import { API_BASE, json, request } from './client';
 
-const supported = new Set(['adguard-home', 'caddy-manager', 'midnight-protocol', 'rustdesk', 'sirena', 'stalwart-mail']);
+import { workerProfile } from '#profile/workers';
 
 type RuntimeNode = { id?: number; server_id?: number; installed: boolean; status?: string };
 type RuntimeList = { servers?: RuntimeNode[]; nodes?: RuntimeNode[] };
@@ -9,10 +9,11 @@ type RuntimeResult = { status?: string; ok?: boolean; node?: RuntimeNode };
 // Use the installed runtime's own routes, port checks, defaults and credential store.
 // An install POST may recreate containers, so a bound existing instance is never reinstalled.
 export async function installRuntime(pluginId: string, serverId: number, values: Record<string, string>): Promise<string> {
-  if (!supported.has(pluginId) || !Number.isSafeInteger(serverId) || serverId < 1) {
+  const profile = workerProfile(pluginId);
+  if ((profile?.installer !== 'runtime' && profile?.installer !== 'collector') || !Number.isSafeInteger(serverId) || serverId < 1) {
     throw new Error('Проверьте выбранный плагин и сервер');
   }
-  const sirena = pluginId === 'sirena';
+  const sirena = profile.installer === 'collector';
   const base = API_BASE + '/p/' + pluginId + (sirena ? '/nodes' : '/servers');
   const list = await request<RuntimeList>(base, {}, 'Не удалось проверить состояние плагина');
   const instance = sirena
@@ -22,7 +23,7 @@ export async function installRuntime(pluginId: string, serverId: number, values:
   if (instance.installed) return 'Уже установлен. Настройки доступны в разделе плагина.';
 
   const body: Record<string, string> = {};
-  if (pluginId === 'stalwart-mail') {
+  if (profile.input === 'domain') {
     const domain = values.mail_domain?.trim();
     if (!domain) throw new Error('Укажите почтовый домен');
     body.mail_domain = domain;

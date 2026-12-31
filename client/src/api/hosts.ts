@@ -1,9 +1,24 @@
+export interface AgentPoint {
+  at: number;
+  cpu: number | null;
+  ram: number | null;
+  disk: number | null;
+  swap: number | null;
+  rx: number | null;
+  tx: number | null;
+  uptime: number;
+}
+
+export type AgentLimits = Record<'cpu' | 'ram' | 'disk', number>;
+
 import { API_BASE, json, request } from './client';
 
 export type MonitoredHost = ({
   kind: 'local';
 } | {
   kind: 'agent';
+  connected?: boolean;
+  limits?: AgentLimits;
   sshUpgrade?: AgentConversion & { serverIds: number[] };
   sirenaAvailable?: boolean;
   sirenaEnabled?: boolean;
@@ -33,10 +48,43 @@ export type MonitoredHost = ({
     memoryAvailableBytes: number;
     platform?: 'linux' | 'windows';
     load1: number | null;
+    system?: string;
+    kernel?: string;
+    dockerVersion?: string;
+    cpuPercent?: number;
+    cpuCores?: number;
+    swapTotalBytes?: number;
+    swapFreeBytes?: number;
+    rxBytesPerSecond?: number;
+    txBytesPerSecond?: number;
+    volumes?: { id: string; totalBytes: number; freeBytes: number }[];
     diskTotalBytes: number;
     diskFreeBytes: number;
   };
 };
+
+export interface AgentOperation {
+  id: string;
+  source: 'job' | 'control';
+  hostId: number;
+  host: string;
+  pluginId: string | null;
+  serverId: number | null;
+  action: string;
+  state: string;
+  createdAt: number;
+  finishedAt: number | null;
+}
+
+export interface AgentRollout {
+  id: string;
+  release: string;
+  total: number;
+  issued: number;
+  succeeded: number;
+  next: number[];
+  state: 'stopped' | 'ready' | 'waiting' | 'done';
+}
 
 export interface AgentConversion {
   state: 'idle' | 'running' | 'succeeded' | 'failed';
@@ -66,6 +114,7 @@ export interface PluginWorker {
   commit: string;
   sha256: string;
   ready: boolean;
+  readiness?: 'offline' | 'not_allowed' | 'unverified' | 'ready' | 'download' | 'outdated' | 'incompatible';
   servers: {id: number; name: string; enabled: boolean; hasSsh?: boolean}[];
 }
 
@@ -98,6 +147,15 @@ export const hostsApi = {
     { method: 'POST', ...json({ panelUrl, automatic }) }, 'Не удалось перевести сервер на агент'),
   conversion: (id: number) => request<AgentConversion>(hosts + '/convert/' + id,
     { cache: 'no-store' }, 'Не удалось проверить состояние установки агента'),
+  operations: () => request<{ items: AgentOperation[]; rollout: AgentRollout | null }>(hosts + '/operations', {}, 'Не удалось прочитать задания агентов'),
+  setGroupInterval: (ids: number[], intervalSeconds: number) => request<{ changed: number }>(hosts + '/interval',
+    { method: 'POST', ...json({ ids, intervalSeconds, confirm: true }) }, 'Не удалось изменить интервал группы'),
+  beginRollout: (ids: number[]) => request<AgentRollout>(hosts + '/rollout',
+    { method: 'POST', ...json({ ids, confirm: true }) }, 'Не удалось запустить обновление группы'),
+  changeRollout: (plan: AgentRollout, action: 'next' | 'stop') => request<AgentRollout | null>(hosts + '/rollout/' + plan.id,
+    { method: 'POST', ...json({ issued: plan.issued, action, confirm: true }) }, 'Не удалось изменить группу'),
+  history: (id: number, range: string) => request<AgentPoint[]>(hosts + '/' + id + '/metrics?range=' + range, {}, 'Не удалось прочитать историю агента'),
+  limits: (id: number, limits: AgentLimits) => request<{ success: true }>(hosts + '/' + id + '/limits', { method: 'PUT', ...json(limits) }, 'Не удалось сохранить пороги'),
   list: () => request<MonitoredHost[]>(hosts, {}, 'Не удалось получить данные мониторинга'),
   invite: (name: string, panelUrl: string, platform: 'linux' | 'windows' = 'linux', plugins = true) => request<AgentInvitation>(hosts + '/invitations',
     { method: 'POST', ...json({ name, panelUrl, platform, plugins, updates: true }) }, 'Не удалось создать приглашение'),

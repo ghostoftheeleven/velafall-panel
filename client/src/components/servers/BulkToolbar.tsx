@@ -4,12 +4,13 @@ import { BULK_ACTION_LABEL, type useBulkServers } from '../useBulkServers';
 import type { ServerCard } from './serverList';
 
 interface BulkToolbarProps {
+  network?: boolean;
   bulk: ReturnType<typeof useBulkServers>;
   servers: Server[];
   cards: ServerCard[];
 }
 
-export function BulkToolbar({ bulk, servers, cards }: BulkToolbarProps) {
+export function BulkToolbar({ bulk, servers, cards, network = true }: BulkToolbarProps) {
   const { selectedIds, setSelectedIds, bulkTag, setBulkTag, bulkBusy, bulkReport, runBulk, retryBulkFailures } = bulk;
   const visibleIds = cards.filter(card => !('hostname' in card)).map(server => server.id);
   const names = bulkReport?.failures.length ? new Map(servers.map(s => [s.id, s.name])) : null;
@@ -53,7 +54,7 @@ export function BulkToolbar({ bulk, servers, cards }: BulkToolbarProps) {
           </button>
         ))}
       </div>
-      <button
+      {network && <button
         type="button"
         disabled={bulkBusy || selectedIds.size === 0}
         onClick={() => void runBulk('sync')}
@@ -61,7 +62,7 @@ export function BulkToolbar({ bulk, servers, cards }: BulkToolbarProps) {
       >
         <RefreshCw className={`w-3.5 h-3.5 ${bulkBusy ? 'animate-spin' : ''}`} />
         <span>Синхронизировать</span>
-      </button>
+      </button>}
 
       {bulkReport && (
         <div className="basis-full space-y-2 pt-1" aria-live="polite" data-testid="bulk-report">

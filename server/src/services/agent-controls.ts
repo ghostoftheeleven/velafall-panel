@@ -1,3 +1,5 @@
+import { features } from '../features/index.js';
+import { heartbeatOnline } from '../monitoring/heartbeat.js';
 import { AgentJobs } from './agent-jobs.js';
 import { upgradingViaSsh } from './agent-upgrade-state.js';
 import { randomInt, randomUUID } from 'node:crypto';
@@ -8,7 +10,6 @@ import { compareVersions } from './version.service.js';
 import { MigrationService } from './migration.service.js';
 import { EventService } from './event.service.js';
 
-const actions = ['audit','signatures','quick','full'];
 const terminal = ['succeeded','failed','unknown','denied'];
 const fields = 'id,action,target,state,created_at AS createdAt,expires_at AS expiresAt,finished_at AS finishedAt';
 interface Control {
@@ -27,7 +28,7 @@ function finish(hostId: number, job: Control, state: string) {
   if (!result.changes) return;
   const labels: Record<string,string> = {succeeded:'подтверждено',failed:'ошибка',unknown:'результат неизвестен',
     cancelled:'отменено',denied:'отказано',expired:'истёк срок ожидания'};
-  const task = job.action === 'update' ? 'Обновление агента ' + job.target?.split(':')[0] : 'Sirena · ' + job.action;
+  const task = job.action === 'update' ? 'Обновление агента ' + job.target?.split(':')[0] : (features.sensor?.pluginId ?? 'Плагин') + ' · ' + job.action;
   EventService.log(state === 'succeeded' ? 'info' : 'warning', 'agent.control',
     task + ' · хост №' + hostId + ' · ' + labels[state], {kind:'host',id:hostId});
 }
@@ -46,9 +47,15 @@ function active(hostId: number) {
   return job;
 }
 
-export function cancelControls(hostId: number, sirenaOnly = false) {
+export function expireControls() {
+  const expired = db.prepare(`SELECT host_id, ${fields} FROM agent_controls WHERE finished_at IS NULL AND expires_at<=?`)
+    .all(Date.now()) as unknown as (Control & { host_id: number })[];
+  for (const job of expired) expire(job.host_id, job);
+}
+
+export function cancelControls(hostId: number, sensorOnly = false) {
   const job = active(hostId);
-  if (job && (!sirenaOnly || job.action !== 'update')) finish(hostId, job, job.state === 'running' ? 'unknown' : 'cancelled');
+  if (job && (!sensorOnly || job.action !== 'update')) finish(hostId, job, job.state === 'running' ? 'unknown' : 'cancelled');
 }
 
 // Две выборки для всего списка. Каждая история ограничена по host_id до объединения,
@@ -107,16 +114,15 @@ export function hostUpdates(hosts: { id: number; agent_release: string | null; a
 }
 
 // Source, release, OS and architecture are never accepted from an administrator request.
-export function enqueueControl(hostId: number, action: string) {
+export function enqueueControl(hostId: number, action: string, wake = true) {
   if (MigrationService.isBackgroundPaused()) throw new HttpError(423, 'Панель переносится');
   const update = action === 'update';
-  if (!Number.isSafeInteger(hostId) || (!update && !actions.includes(action))) throw new HttpError(400, 'Неизвестное действие агента');
-  const host = db.prepare(`SELECT last_seen,interval_seconds,agent_release,agent_updating,sirena_enabled,
-    sirena_snapshot,json_extract(metrics_json,'$.platform') AS platform FROM hosts
+  if (!Number.isSafeInteger(hostId) || (!update && !features.sensor?.actions.includes(action))) throw new HttpError(400, 'Неизвестное действие агента');
+  const host = db.prepare(`SELECT last_seen,interval_seconds,desired_revision,applied_revision,agent_release,agent_updating FROM hosts
     WHERE id=? AND kind='agent' AND revoked_at IS NULL`).get(hostId);
   if (!host) throw new HttpError(404,'Агент не найден');
   const now = Date.now();
-  if (!(now - Date.parse(String(host.last_seen)) < 1000 * (10 + 3 * Number(host.interval_seconds)))) {
+  if (!heartbeatOnline(host, now)) {
     throw new HttpError(409,'Дождитесь подключения агента');
   }
   if (upgradingViaSsh(hostId) || host.agent_updating || active(hostId) || db.prepare(`SELECT 1 FROM agent_jobs WHERE host_id=?
@@ -129,11 +135,8 @@ export function enqueueControl(hostId: number, action: string) {
     if (!isSupportedAgentRelease(host.agent_release)) throw new HttpError(409,'Обновите агент до выпуска velafall-agent по SSH или командой установщика');
     if (compareVersions(latest,String(host.agent_release)) <= 0) throw new HttpError(409,'Нет более новой сборки агента');
   } else {
-    const report = host.sirena_snapshot && JSON.parse(String(host.sirena_snapshot));
-    if (host.platform !== 'windows' || !host.sirena_enabled || !report?.enabled ||
-        (action === 'audit' ? typeof report.response !== 'boolean' : report.response !== true)) {
-      throw new HttpError(409,'Проверьте поддержку Sirena и разрешение на действие');
-    }
+    if (!features.sensor) throw new HttpError(409, 'Компонент управления недоступен');
+    features.sensor.check(hostId, action);
   }
   const id = randomUUID();
   const target = update ? latest + ':' + randomInt(1,2147483647) : null;
@@ -141,11 +144,11 @@ export function enqueueControl(hostId: number, action: string) {
     VALUES(?,?,?,?,'queued',?,?)`).run(id, hostId, action, target, now, now + (update ? 30 : 15) * 60000);
   db.prepare(`DELETE FROM agent_controls WHERE id IN (SELECT id FROM agent_controls WHERE host_id=?
     AND finished_at IS NOT NULL ORDER BY created_at DESC LIMIT -1 OFFSET 100)`).run(hostId);
-  AgentJobs.wake(hostId);
+  if (wake) AgentJobs.wake(hostId);
   return active(hostId)!;
 }
 
-export function receiveControl(hostId: number, update: unknown, windows: boolean, enabled: boolean, sirena: unknown) {
+export function receiveControl(hostId: number, update: unknown, enabled: boolean, sensor: unknown) {
   const info = update as Record<string,unknown> | undefined;
   const release = typeof info?.release === 'string' && /^v\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(info.release) &&
     ['idle','pending','failed'].includes(String(info.state)) ? info.release : null;
@@ -168,11 +171,11 @@ export function receiveControl(hostId: number, update: unknown, windows: boolean
     }
     return {};
   }
-  if (!windows || !enabled) {
+  if (!features.sensor || !enabled) {
     cancelControls(hostId,true);
     return {};
   }
-  const report = sirena as {enabled?:boolean; response?:boolean; job?:{id:string;action:string;state:string}} | undefined;
+  const report = sensor as {enabled?:boolean; response?:boolean; job?:{id:string;action:string;state:string}} | undefined;
   if (!queued) {
     const ack = report?.job;
     if (ack?.id === job.id && ack.action === job.action) {
@@ -189,5 +192,5 @@ export function receiveControl(hostId: number, update: unknown, windows: boolean
     return {};
   }
   db.prepare("UPDATE agent_controls SET state='running' WHERE id=?").run(job.id);
-  return {sirenaJob: {id:job.id,action:job.action,expiresAt:job.expiresAt}};
+  return {[features.sensor.commandKey]: {id:job.id,action:job.action,expiresAt:job.expiresAt}};
 }

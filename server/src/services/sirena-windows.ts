@@ -1,3 +1,5 @@
+import type { AgentSensor } from '../features/index.js';
+import { heartbeatOnline } from '../monitoring/heartbeat.js';
 import { AgentJobs } from './agent-jobs.js';
 import { cancelControls, enqueueControl, windowsJobHistory, windowsJobs } from './agent-controls.js';
 import { db } from '../db/index.js';
@@ -60,14 +62,14 @@ export function windowsActions(pluginId: string, version?: string) {
     },
     windowsHosts(includeJobs = false) {
       check();
-      const rows = db.prepare(`SELECT id,name,hostname,last_seen,interval_seconds,sirena_enabled,sirena_snapshot FROM hosts
+      const rows = db.prepare(`SELECT id,name,hostname,last_seen,interval_seconds,desired_revision,applied_revision,sirena_enabled,sirena_snapshot FROM hosts
         WHERE kind='agent' AND revoked_at IS NULL AND json_extract(metrics_json,'$.platform')='windows' ORDER BY id`)
         .all();
       const jobs = includeJobs ? windowsJobHistory(rows.map(row => Number(row.id))) : undefined;
       return rows.map(row => ({
         ...(jobs && { jobs: jobs.get(Number(row.id)) ?? [] }),
         id: row.id, name: row.name, hostname: row.hostname, lastSeen: row.last_seen,
-        online: Date.now() - Date.parse(String(row.last_seen)) < 1000 * (10 + 3 * Number(row.interval_seconds)),
+        online: heartbeatOnline(row),
         enabled: !!row.sirena_enabled,
         sirena: row.sirena_snapshot ? JSON.parse(String(row.sirena_snapshot)) : null,
       }));
@@ -85,3 +87,44 @@ export function windowsActions(pluginId: string, version?: string) {
     },
   };
 }
+
+// This adapter is registered only by the full application. An unconfigured sensor
+// transmits no indicators and the heartbeat cannot add actions to the allow-list.
+export const windowsSensor: AgentSensor = {
+  pluginId: 'sirena',
+  actions: ['audit','signatures','quick','full'],
+  commandKey: 'sirenaJob',
+  sdk: windowsActions,
+  read(id, platform, data) {
+    const windows = platform === 'windows';
+    const current = windows && db.prepare('SELECT sirena_enabled FROM hosts WHERE id=?').get(id);
+    const desired = !!current && !!current.sirena_enabled && sirenaInstalled();
+    const snapshot = windows ? windowsSnapshot(data.sirena, desired) : null;
+    const enabled = !!snapshot && desired;
+    if (windows) {
+      db.prepare('UPDATE hosts SET sirena_snapshot=?,sirena_enabled=? WHERE id=?')
+        .run(snapshot ? JSON.stringify(snapshot) : null, Number(enabled), id);
+    } else {
+      db.prepare('UPDATE hosts SET sirena_snapshot=NULL,sirena_enabled=0 WHERE id=? AND (sirena_snapshot IS NOT NULL OR sirena_enabled=1)').run(id);
+    }
+    return { enabled, report: data.sirena, desired: snapshot ? { sirena: desired } : {} };
+  },
+  summary() {
+    const installed = sirenaInstalled();
+    const hosts = db.prepare(`SELECT id,sirena_enabled,json_extract(sirena_snapshot,'$.response') AS response
+      FROM hosts WHERE revoked_at IS NULL AND sirena_snapshot IS NOT NULL`).all();
+    return new Map(hosts.map(row => [Number(row.id), {
+      sirenaAvailable: true, ...(installed && { sirenaEnabled: !!row.sirena_enabled }),
+      ...(row.response === 0 && { sirenaResponse: false }),
+    }]));
+  },
+  check(id, action) {
+    const host = db.prepare(`SELECT sirena_snapshot,sirena_enabled,json_extract(metrics_json,'$.platform') AS platform
+      FROM hosts WHERE id=? AND revoked_at IS NULL`).get(id);
+    const report = host?.sirena_snapshot && JSON.parse(String(host.sirena_snapshot));
+    if (host?.platform !== 'windows' || !host.sirena_enabled || !report?.enabled ||
+        (action === 'audit' ? typeof report.response !== 'boolean' : report.response !== true)) {
+      throw new HttpError(409, 'Проверьте поддержку Sirena и разрешение на действие');
+    }
+  },
+};

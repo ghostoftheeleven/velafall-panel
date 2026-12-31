@@ -156,7 +156,7 @@ it('связывает состояние сервисов и проверок �
   render(<OverviewView {...props} owner="links" />);
   expect(await screen.findByRole('link', { name: /01\s*Сервисы/ })).toHaveAttribute('href', '#/services');
   expect(screen.getByRole('link', { name: /Мониторинг\s*1 из 2 в норме/ })).toHaveAttribute('href', '#/uptime');
-  expect(screen.getByRole('link', { name: /Резервная копия\s*Нет расписания/ })).toHaveAttribute('href', '#/security');
+  expect(screen.getByRole('link', { name: /Резервная копия\s*Нет расписания/ })).toHaveAttribute('href', '#/security/backups');
 });
 
 it('считает агентов отдельно от локальной машины и привязанных серверов', async () => {
@@ -177,9 +177,28 @@ it('не дублирует сервис в разделе сервисов, е�
   const plugins = [{ id: 'caddy-manager', name: 'Caddy', installed_version: '1.0.0', has_client_bundle: true }] as import('../types').CatalogPluginItem[];
   const servers = [{ id: 7, name: 'Riga', indicator: 'ok', plugin_badges: ['Caddy', 'Сирена SIEM'] }] as Server[];
   render(<OverviewView {...props} servers={servers} plugins={plugins} servicesOnly owner="dedupe" />);
-  expect(await screen.findByText('Показано: 2. Версия относится к плагину панели. Отметка runtime-плагина не подтверждает работу контейнера.')).toBeVisible();
+  expect(await screen.findByText('Показано: 2. Отметка плагина подтверждает установку. Состояние видно после проверки.')).toBeVisible();
   expect(screen.getAllByText('Caddy')).toHaveLength(1);
   expect(screen.getByText('Работает')).toBeVisible();
   expect(screen.getByText('Сирена SIEM')).toBeVisible();
   expect(screen.getAllByText('Отмечен плагином')).toHaveLength(1);
+});
+
+it('берёт идентификатор владельца, два экземпляра и худшее состояние из общего реестра', async () => {
+  const plugins = [{ id: 'mail', name:'Почта', enabled:true, has_client_bundle:true }] as import('../types').CatalogPluginItem[];
+  const servers = [{ id:7, name:'Riga', plugin_badges:['Mail (старое имя)'] }] as Server[];
+  vi.mocked(api.getOverview).mockResolvedValue({...data, service_inventory: 1, services:[
+    { server_id:7, plugin_id:'mail', id:'web', name:'Веб-почта', status:'degraded', updated_at:null, detail:'Требуется проверка' },
+    { server_id:7, plugin_id:'mail', id:'main', name:'Служба почты', status:'running', updated_at:null },
+  ]});
+  const first = render(<OverviewView {...props} plugins={plugins} servers={servers} owner="inventory" />);
+  expect((await screen.findByText(/Частичный сбой/)).closest('a')).toHaveAttribute('href','#/plugins/mail?server=7');
+  first.unmount();
+  render(<OverviewView {...props} plugins={plugins} servers={servers} servicesOnly owner="inventory" />);
+  expect(await screen.findByText('Веб-почта')).toBeVisible();
+  expect(screen.queryByText('Mail (старое имя)')).toBeNull();
+  expect(screen.getByText('Служба почты')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:/Требуют внимания/}));
+  expect(screen.queryByText('Служба почты')).toBeNull();
+  expect(screen.getByText('Требуется проверка')).toBeVisible();
 });

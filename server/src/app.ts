@@ -1,3 +1,4 @@
+import { features } from './features/index.js';
 import type { TLSSocket } from 'node:tls';
 import express from 'express';
 import type { Request } from 'express';
@@ -5,26 +6,16 @@ import { requireAuth } from './middleware/auth.middleware.js';
 import { authRouter } from './routes/auth.js';
 import { agentRouter, hostsRouter } from './routes/agents.js';
 import { serversRouter } from './routes/servers.js';
-import { clientsRouter } from './routes/clients.js';
-import { subscribersRouter } from './routes/subscribers.js';
-import { subscriptionRouter } from './routes/subscription.js';
 import { securityRouter } from './routes/security.js';
 import { settingsRouter } from './routes/settings.js';
-import { subscriptionSettingsRouter } from './routes/subscription-settings.js';
-import { federationRouter } from './routes/federation.js';
-import { partnersRouter } from './routes/partners.js';
-import { remotePanelsRouter } from './routes/remote-panels.js';
 import { versionRouter } from './routes/version.js';
 import { migrationRouter } from './routes/migration.js';
-import { probesRouter } from './routes/probes.js';
-import { bridgesRouter } from './routes/bridges.js';
 import { eventsRouter } from './routes/events.js';
 import { overviewRouter } from './routes/overview.js';
 import { telegramRouter } from './routes/telegram.js';
 import { notificationsRouter } from './routes/notifications.js';
 import { apiKeysRouter } from './routes/api-keys.js';
 import { backupsRouter } from './routes/backups.js';
-import { nodeUpdatesRouter } from './routes/node-updates.js';
 import { providersRouter } from './routes/providers.js';
 import { uptimeRouter } from './routes/uptime.js';
 import { metricsRouter } from './routes/metrics.js';
@@ -34,7 +25,7 @@ import { pluginsRouter } from './routes/plugins.js';
 import { PluginRuntime } from './services/plugin-runtime.service.js';
 import { LiveService } from './services/live.service.js';
 import { serveSpa } from './middleware/static-cache.js';
-import { migrationGuard, subscriptionFreeze } from './middleware/migration-guard.js';
+import { migrationGuard } from './middleware/migration-guard.js';
 import { SslService, http01Challenges } from './services/ssl.service.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { jsonBody } from './middleware/json-body.js';
@@ -65,7 +56,7 @@ export function createPanelApp(clientDist?: string, httpsActive = () => SslServi
 
   // Public Subscription Endpoint — доступен и по HTTP, чтобы выданные ранее ссылки не ломались после включения HTTPS.
   // У перенесённой на другой сервер панели ссылки перенаправляются на новый адрес
-  app.use('/sub', subscriptionFreeze, subscriptionRouter);
+  features.publicRoutes?.(app);
 
   // При включённом HTTPS остальные запросы по обычному HTTP перенаправляются на HTTPS
   app.use((req, res, next) => {
@@ -111,7 +102,7 @@ export function createPanelApp(clientDist?: string, httpsActive = () => SslServi
   });
 
   // API для панелей партнёров (авторизация по партнёрскому токену, только HTTPS)
-  app.use('/api/federation/v1', federationRouter);
+  features.partnerRoutes?.(app);
 
   // Authentication routes (login, me, logout, change-password)
   app.use('/api/auth', authRouter);
@@ -132,28 +123,21 @@ export function createPanelApp(clientDist?: string, httpsActive = () => SslServi
   protectedApi.use(requireAuth);
   protectedApi.use('/hosts', hostsRouter);
   protectedApi.use('/servers', serversRouter);
-  protectedApi.use('/subscribers', subscribersRouter);
   protectedApi.use('/security', securityRouter);
   protectedApi.use('/settings', settingsRouter);
-  protectedApi.use('/subscription-settings', subscriptionSettingsRouter);
-  protectedApi.use('/partners', partnersRouter);
-  protectedApi.use('/remote-panels', remotePanelsRouter);
-  protectedApi.use('/probes', probesRouter);
-  protectedApi.use('/bridges', bridgesRouter);
   protectedApi.use('/events', eventsRouter);
   protectedApi.use('/overview', overviewRouter);
   protectedApi.use('/telegram', telegramRouter);
   protectedApi.use('/notifications', notificationsRouter);
   protectedApi.use('/api-keys', apiKeysRouter);
   protectedApi.use('/backups', backupsRouter);
-  protectedApi.use('/node-updates', nodeUpdatesRouter);
   protectedApi.use('/providers', providersRouter);
   protectedApi.use('/uptime', uptimeRouter);
   protectedApi.use('/metrics', metricsRouter);
   protectedApi.use('/version', versionRouter);
   protectedApi.use('/plugins', pluginsRouter);
   protectedApi.use('/p', PluginRuntime.router());
-  protectedApi.use('/', clientsRouter);
+  features.routes?.(protectedApi);
   app.use('/api', protectedApi);
 
   // Unknown API routes must not fall through to the SPA

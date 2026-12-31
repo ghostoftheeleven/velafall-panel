@@ -1,3 +1,5 @@
+import { workerManagement } from '#profile/workers';
+import { AgentResources } from './AgentResources';
 import { useEffect, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import { hostsApi, type AgentInvitation, type MonitoredHost } from '../api/hosts';
@@ -11,7 +13,7 @@ import { ModalShell } from './ui/Modal';
 
 export function InviteAgent({ onClose, onDone = onClose, onAddSsh }: { onAddSsh?: () => void;  onClose: () => void; onDone?: () => void }) {
   const [name, setName] = useState('');
-  const [plugins, setPlugins] = useState(true);
+  const [plugins, setPlugins] = useState<boolean>(workerManagement);
   const [platform, setPlatform] = useState<'linux' | 'windows'>('linux');
   const [url, setUrl] = useState(window.location.origin);
   const [invitation, setInvitation] = useState<AgentInvitation>();
@@ -65,10 +67,10 @@ export function InviteAgent({ onClose, onDone = onClose, onAddSsh }: { onAddSsh?
             <option value="windows">Windows</option>
           </select>
         </label>
-        <label className="flex items-center gap-2">
+        {workerManagement && <label className="flex items-center gap-2">
           <input type="checkbox" checked={plugins} disabled={pending} onChange={event => setPlugins(event.target.checked)} />
           {platform === 'windows' ? 'Поддержка Sirena' : 'Управление плагинами из панели'}
-        </label>
+        </label>}
         <p className="text-muted">{!plugins ? 'Только мониторинг системных метрик по HTTPS.' : platform === 'windows'
           ? 'Windows x64 и ARM64. Служба получит доступ к журналам событий и заданиям Defender. Мониторинг и запуск проверок доступны в Sirena.'
           : 'Одна установка для всех официальных плагинов. Панель сможет устанавливать и обновлять их с правами root без SSH, включая установку Docker при необходимости. Нужны systemd, Python 3 и доступ к raw.githubusercontent.com.'}</p>
@@ -215,6 +217,11 @@ export function ServerAgent({ host, refresh, pendingUpdates, requestUpdate, avai
         <StatusBadge tone={host.online ? 'ok' : 'warn'}>{linked && 'Агент · '}{host.online ? 'На связи' : 'Нет связи'}</StatusBadge>
       </div>
       <p className="font-mono break-all text-xs text-muted">{linked && host.name !== serverName && host.name + ' · '}{host.hostname} {m && '· ' + m.arch + ' · ' + m.version}</p>
+      {host.kind === 'agent' && host.connected !== undefined && <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        <span>HTTPS · {host.online ? 'метрики поступают' : 'нет свежих данных'}</span>
+        <span>WSS · {host.connected ? windows ? 'сигналы' : 'на связи' : 'нет связи'}</span>
+        {m?.cpuPercent != null && !linked && <span>ЦП · {m.cpuPercent}%</span>}
+      </div>}
       <p className="text-xs text-muted">Последняя связь · {new Date(host.lastSeen).toLocaleString('ru-RU')}</p>
       {update && <div className="flex flex-wrap items-center gap-2 pt-1">
         <span className="text-xs text-muted">Сборка агента · {update.release}</span>
@@ -250,6 +257,7 @@ export function ServerAgent({ host, refresh, pendingUpdates, requestUpdate, avai
       {host.desiredRevision !== host.appliedRevision && <StatusBadge tone="warn">Ждём подтверждения агента</StatusBadge>}
       <Button tone="danger" disabled={busy} onClick={revoke}>Отозвать доступ</Button>
     </div>
+    {host.limits && <AgentResources host={host} refresh={refresh} />}
     {(available.length > 0 || host.serverIds.length > 0) && (
       <div className="basis-full min-w-0 flex flex-wrap items-center gap-2">
         <p className="basis-full text-xs text-muted">Привяжите только записи этой машины. {windows ? 'Привязка доступна для учёта серверов.' : 'Их плагины появятся в разделе заданий.'} Доступ по SSH сохранится.</p>
@@ -292,18 +300,18 @@ export function ServerAgent({ host, refresh, pendingUpdates, requestUpdate, avai
         <Button type="submit" tone="primary" disabled={!host.online || !sshId || busy}>Обновить агент по SSH</Button>
         <p className="basis-full text-xs text-muted">{!host.online && 'Дождитесь подключения агента. '}{windows ? 'Нужен доступ по SSH с правами администратора Windows и PowerShell.' : 'Нужен доступ по SSH от root или sudo без пароля.'} Права плагинов сохранятся.</p>
       </form>}
-    {host.kind === 'agent' && m && (!update || (windows && (!host.sirenaAvailable || host.sirenaResponse === false))) &&
+    {host.kind === 'agent' && m && (!update || (workerManagement && windows && (!host.sirenaAvailable || host.sirenaResponse === false))) &&
       <details className="basis-full text-sm space-y-2">
         <summary className="text-brand cursor-pointer">{!update ? sshIds.length ? 'Обновить вручную' : 'Подключить обновления из панели' : host.sirenaAvailable ? 'Настроить проверки Defender' : 'Подключить Sirena для Windows'}</summary>
         <p className="text-xs text-muted">Выполните один раз на этой машине {windows ? 'в PowerShell администратора' : 'в терминале Linux'}. Регистрация сохранится. Для следующих обновлений достаточно кнопки в панели.</p>
         <Field label="Адрес панели для обновления" type="url" disabled={busy} value={panelUrl} onChange={e => { setPanelUrl(e.target.value); setUpgrade(''); }} />
         <div className="flex flex-wrap gap-2">
           {!update && <Button disabled={busy} onClick={() => prepareUpdate(true)}>Только обновления агента</Button>}
-          {windows && <Button disabled={busy} onClick={() => prepareUpdate(false)}>Обновления, аудит и проверки Defender</Button>}
+          {workerManagement && windows && <Button disabled={busy} onClick={() => prepareUpdate(false)}>Обновления, аудит и проверки Defender</Button>}
         </div>
         {upgrade && <AgentCommand label="Команда обновления" value={upgrade} />}
       </details>}
-    {host.kind === 'agent' && windows && host.sirenaAvailable &&
+    {workerManagement && host.kind === 'agent' && windows && host.sirenaAvailable &&
       <div className="basis-full flex items-center gap-3 text-sm">
         <span>Сирена</span>
         {host.sirenaEnabled === undefined ? <span className="text-muted">Установите плагин в каталоге панели</span>

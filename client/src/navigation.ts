@@ -12,20 +12,27 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+export const settingsGroups = [
+  ['protection', 'Защита и IP'], ['access', 'Доступ и API'], ['notifications', 'Уведомления'],
+  ['backups', 'Копии и перенос'], ['panel', 'Панель и меню'],
+] as const;
+export type SecurityGroup = typeof settingsGroups[number][0];
+
 export type AppTab = 'overview' | 'services' | 'servers' | 'uptime' | 'providers' | 'plugins' | 'operations' | 'events' | 'security' | 'docs' | 'plugin';
-export type CoreNavGroup = 'Сеть' | 'Система';
+export const CORE_GROUPS = ['Инфраструктура', 'Плагины', 'Эксплуатация', 'Система'] as const;
+export type CoreNavGroup = typeof CORE_GROUPS[number];
 export type CoreTabId = Exclude<AppTab, 'plugin'>;
 
 export const CORE_TABS: { id: CoreTabId; label: string; group: CoreNavGroup; icon: LucideIcon }[] = [
-  { id: 'overview', label: 'Сводка', group: 'Сеть', icon: LayoutDashboard },
-  { id: 'servers', label: 'Серверы', group: 'Сеть', icon: ServerIcon },
-  { id: 'services', label: 'Мои сервисы', group: 'Сеть', icon: Boxes },
-  { id: 'uptime', label: 'Мониторинг', group: 'Сеть', icon: Activity },
-  { id: 'providers', label: 'Провайдеры', group: 'Сеть', icon: CreditCard },
-  { id: 'plugins', label: 'Каталог плагинов', group: 'Система', icon: Puzzle },
-  { id: 'operations', label: 'Операции', group: 'Система', icon: ListChecks },
-  { id: 'events', label: 'События', group: 'Система', icon: ScrollText },
-  { id: 'security', label: 'Безопасность', group: 'Система', icon: Lock },
+  { id: 'overview', label: 'Сводка', group: 'Инфраструктура', icon: LayoutDashboard },
+  { id: 'servers', label: 'Серверы', group: 'Инфраструктура', icon: ServerIcon },
+  { id: 'services', label: 'Мои сервисы', group: 'Инфраструктура', icon: Boxes },
+  { id: 'uptime', label: 'Мониторинг', group: 'Инфраструктура', icon: Activity },
+  { id: 'providers', label: 'Провайдеры', group: 'Инфраструктура', icon: CreditCard },
+  { id: 'plugins', label: 'Каталог плагинов', group: 'Плагины', icon: Puzzle },
+  { id: 'operations', label: 'Операции', group: 'Эксплуатация', icon: ListChecks },
+  { id: 'events', label: 'События', group: 'Эксплуатация', icon: ScrollText },
+  { id: 'security', label: 'Настройки', group: 'Система', icon: Lock },
   { id: 'docs', label: 'Документация', group: 'Система', icon: BookOpen },
 ];
 

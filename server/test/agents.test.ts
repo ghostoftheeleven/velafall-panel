@@ -556,3 +556,115 @@ it('записывает метрики агента в server_metrics для п
     db.prepare('DELETE FROM servers WHERE id IN (?, ?)').run(agentOnlyId, sshServerId);
   }
 });
+
+it('сохраняет историю агента до привязки и после неё, ограничивает дополнительные показания', async () => {
+  const { acceptHeartbeat, enrollAgent, setServerLink, revokeAgent } = await import('../src/services/agents.service.js');
+  const { token } = await createInvitation(invite);
+  const secret = randomBytes(32).toString('hex');
+  const { id } = enrollAgent({ token, secret, hostname: 'before' });
+  const path = '/api/hosts/' + id;
+  const report = { hostname: 'before', version: '1.6.3', arch: 'amd64', load1: 1.5, uptimeSeconds: 700,
+    memoryTotalBytes: 1024, memoryAvailableBytes: 256, diskTotalBytes: 2048, diskFreeBytes: 1024,
+    cpuCores: 4, cpuPercent: 33.2, swapTotalBytes: 1024, swapFreeBytes: 768, rxBytesPerSecond: 100,
+    txBytesPerSecond: 200, system: 'Linux', kernel: '6.12', volumes: [
+      { id: '8:1', totalBytes: 200, freeBytes: 42, secret: 'private' },
+      { id: '/not-an-id', totalBytes: 100, freeBytes: 3 },
+    ] };
+  acceptHeartbeat(secret, report);
+  const metric = (await api('/api/hosts')).body.find((h: {id:number}) => h.id === id).metrics;
+  expect(metric.volumes).toEqual([{id:'8:1',totalBytes:200,freeBytes:42}]);
+  expect(metric).toMatchObject({ cpuCores: 4, cpuPercent: 33.2, system: 'Linux' });
+  const history = (await api(path + '/metrics?range=1h')).body;
+  expect(history).toMatchObject([{ cpu: 33.2, ram: 75, disk: 50, swap: 25, rx: 100, tx: 200 }]);
+  expect((await api(path + '/metrics?range=wrong')).status).toBe(400);
+  const server = insertServer();
+  setServerLink(id, server, true);
+  acceptHeartbeat(secret, { ...report, cpuPercent: 200, swapFreeBytes: 5000 });
+  expect((await api(path + '/metrics')).body).toEqual(history);
+  expect((await api(path + '/limits', 'PUT', { cpu: 0, ram: 90, disk: 90 })).status).toBe(400);
+  expect((await api(path + '/limits', 'PUT', { cpu: 70, ram: 80, disk: 90 })).status).toBe(200);
+  const host = (await api('/api/hosts')).body.find((h: {id:number}) => h.id === id);
+  expect(host.limits).toEqual({ cpu: 70, ram: 80, disk: 90 });
+  expect(host.metrics.cpuPercent).toBeUndefined();
+  expect(host.metrics.swapFreeBytes).toBeUndefined();
+  setServerLink(id, server, false);
+  expect((await api(path + '/metrics')).body).toEqual(history);
+  revokeAgent(id);
+  expect((await api(path + '/metrics')).status).toBe(404);
+  expect(db.prepare('SELECT * FROM host_metrics WHERE host_id=?').all(id)).toHaveLength(0);
+});
+
+it('список, очередь и Сирена ждут подтверждения нового интервала с тем же запасом', async () => {
+  const { checkAgentConnections } = await import('../src/monitoring/host-metrics.js');
+  const { heartbeatOnline } = await import('../src/monitoring/heartbeat.js');
+  const { acceptHeartbeat, enrollAgent, changeInterval, listHosts, revokeAgent } = await import('../src/services/agents.service.js');
+  const { token } = await createInvitation(invite);
+  const secret = randomBytes(32).toString('hex');
+  const { id } = enrollAgent({ token, secret, hostname: 'interval' });
+  const last = new Date(Date.now() - 50_000).toISOString();
+  const previousRelease = mockAgentRelease;
+  try {
+    mockAgentRelease = 'v1.6.3';
+    changeInterval(id,60);
+    acceptHeartbeat(secret,{hostname:'interval',version:'1.6.0',update:{release:'v1.6.0',state:'idle'},
+      arch:'amd64',load1:0,memoryTotalBytes:10,memoryAvailableBytes:2,diskTotalBytes:3,diskFreeBytes:1,
+      uptimeSeconds:111,appliedRevision:2,appliedIntervalSeconds:60});
+    changeInterval(id,10);
+    db.prepare('UPDATE hosts SET last_seen=? WHERE id=?').run(last,id);
+    expect(listHosts().find(h=>h.id===id && h.kind==='agent')?.online).toBe(true);
+    expect((await api('/api/hosts/'+id+'/update','POST',{confirm:true},tls)).status).toBe(202);
+    expect(heartbeatOnline({last_seen:last,interval_seconds:10,desired_revision:3,applied_revision:3})).toBe(false);
+    checkAgentConnections(Date.now()+200_000);
+    expect(db.prepare('SELECT agent_online FROM hosts WHERE id=?').get(id)?.agent_online).toBe(0);
+  } finally { mockAgentRelease=previousRelease; revokeAgent(id); }
+});
+
+it('обновляет контрольную машину каждой ОС, ждёт подтверждения, останавливается при сбое и не выдаёт параметры очереди', async () => {
+  const { acceptHeartbeat, enrollAgent, revokeAgent } = await import('../src/services/agents.service.js');
+  const previous = mockAgentRelease;
+  const members: { id: number; beat: (release: string, state?: string, target?: string) => string | undefined }[] = [];
+  try {
+    mockAgentRelease = 'v1.6.3';
+    for (let i=0;i<4;i++) {
+      const { token } = await createInvitation(invite);
+      const secret = randomBytes(32).toString('hex');
+      const {id} = enrollAgent({ token, secret, hostname:'group-' + i });
+      const beat = (release:string, state='idle', target?:string) => acceptHeartbeat(secret,
+        {hostname:'group-' + i,version:release.slice(1),update:{release,state,target},
+        arch:'amd64',platform:i===2?'windows':'linux',load1:i===2?null:0,memoryTotalBytes:20,memoryAvailableBytes:10,
+        diskTotalBytes:100,diskFreeBytes:50,uptimeSeconds:3}).desired.update;
+      beat('v1.6.0');
+      members.push({id,beat});
+    }
+    const ids = members.map(m=>m.id);
+    const start = {ids,confirm:true};
+    const url='/api/hosts/rollout';
+    expect((await api(url,'POST',start)).status).toBe(403);
+    expect((await api(url,'POST',{...start,version:'v2.0.0'},tls)).status).toBe(400);
+    expect((await api('/api/hosts/interval','POST',{...start,ids:[ids[0],999999],intervalSeconds:60},tls)).status).toBe(409);
+    expect((await api('/api/hosts/interval','POST',{...start,intervalSeconds:60},tls)).body).toEqual({changed:4});
+    const result = await api(url,'POST',start,tls);
+    expect(result.status).toBe(202);
+    expect(result.body).toMatchObject({state:'waiting',issued:2,next:[ids[1],ids[3]]});
+    const advance = (issued:number) => api(url+'/'+result.body.id,'POST',{action:'next',issued,confirm:true},tls);
+    expect((await advance(2)).status).toBe(409);
+    for(const i of [0,2]) {
+      expect(members[i].beat('v1.6.0')).toMatch(/^v1\.6\.3:/);
+      members[i].beat('v1.6.3');
+    }
+    expect((await api('/api/hosts/operations')).body.rollout.state).toBe('ready');
+    expect((await advance(2)).body).toMatchObject({issued:4,state:'waiting'});
+    expect((await advance(2)).status).toBe(409);
+    const target = members[1].beat('v1.6.0');
+    members[1].beat('v1.6.0','failed',target);
+    const current=(await api('/api/hosts/operations')).body;
+    expect(current.rollout.state).toBe('stopped');
+    expect(JSON.stringify(current)).not.toContain(target!);
+    expect(current.items.length).toBeGreaterThanOrEqual(4);
+    expect((await advance(4)).status).toBe(409);
+    expect((await api(url+'/'+result.body.id,'POST',{action:'stop',issued:4,confirm:true},tls)).status).toBe(200);
+  } finally {
+    mockAgentRelease = previous;
+    for (const { id } of members) revokeAgent(id);
+  }
+});

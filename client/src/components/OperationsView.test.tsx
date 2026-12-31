@@ -1,3 +1,4 @@
+vi.mock('../api/hosts', () => ({ hostsApi: { list: vi.fn().mockResolvedValue([]), operations: vi.fn().mockResolvedValue({ items: [], rollout: null }) } }));
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { api } from '../api';

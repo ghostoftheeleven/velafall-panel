@@ -1,3 +1,4 @@
+import { workerProfile } from '#profile/workers';
 import { getToken } from './client';
 import { pluginsApi } from './plugins';
 import { serversApi } from './servers';
@@ -40,7 +41,8 @@ function installVpn(serverId: number, name: string): Promise<string> {
 }
 
 export async function installStandard(pluginId: string, serverId: number, values: Record<string, string>): Promise<string> {
-  if (pluginId === 'privatebin' || pluginId === 'librespeed') {
+  const profile = workerProfile(pluginId);
+  if (profile?.installer === 'docker') {
     const existing = (await pluginsApi.getServerPlugins(serverId)).find(item => item.plugin_id === pluginId);
     if (!existing) throw new Error('Проверьте доступность плагина в каталоге');
     if (existing.status === 'running' || existing.status === 'stopped') {
@@ -52,10 +54,10 @@ export async function installStandard(pluginId: string, serverId: number, values
     return result.name + ' установлен' + (result.published_port ? ' · порт ' + result.published_port : '');
   }
 
-  if (pluginId !== 'amneziawg' && pluginId !== 'vless-reality') throw new Error('Неизвестный плагин');
+  if (profile?.installer !== 'protocol') throw new Error('Неизвестный плагин');
   const server = await serversApi.getServer(serverId);
-  const awg = pluginId === 'amneziawg';
-  if (!server.agent_managed || server.protocol !== (awg ? 'awg' : 'vless')) {
+  const awg = profile.protocol === 'awg';
+  if (!server.agent_managed || server.protocol !== profile.protocol) {
     throw new Error('Проверьте привязку плагина к агенту');
   }
   if (server.deployed_port || (server.status !== 'uninstalled' && server.status !== 'error')) {

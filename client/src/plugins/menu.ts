@@ -1,4 +1,4 @@
-import { extensionFor, providerMenu, sectionCount } from '../extensions/vpn/providers';
+import { profile } from '#profile/index';
 import {
   Activity,
   Clipboard,
@@ -93,7 +93,7 @@ const legacySirenaParents = new Map([
 
 export function pluginRoutes(plugin: PluginMenuSource, readOnly: boolean, operator: boolean): PluginMenuItem[] {
   const declaredRuntimeMenu = plugin.kind === 'runtime' ? runtimeMenu(plugin) : [];
-  let items: PluginMenuItem[] = providerMenu(plugin.id)
+  let items: PluginMenuItem[] = profile.providerMenu?.(plugin.id)
     ?? (declaredRuntimeMenu.length > 0
       ? declaredRuntimeMenu
       : plugin.kind === 'docker-service'
@@ -145,7 +145,7 @@ export function defaultPluginSection(
 }
 
 export function getPluginIcon(plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'category'>): LucideIcon {
-  const extension = extensionFor(plugin.id);
+  const extension = profile.extensionFor?.(plugin.id);
   if (extension) return extension.icon;
   if (plugin.id === 'midnight-protocol') return ScanSearch;
   if (plugin.id === 'sirena') return Siren;
@@ -163,5 +163,5 @@ export function getPluginIcon(plugin: Pick<CatalogPluginItem, 'id' | 'kind' | 'c
 }
 
 export function pluginSectionCount(id: PluginSectionId, pluginId: string, servers: Server[], subscribers: number, bridges: number) {
-  return sectionCount(id, pluginId, servers, subscribers, bridges);
+  return profile.sectionCount?.(id, pluginId, servers, subscribers, bridges) ?? null;
 }

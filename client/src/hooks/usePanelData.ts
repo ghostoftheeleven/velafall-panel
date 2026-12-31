@@ -13,10 +13,11 @@ interface RefreshQueue {
 
 interface UsePanelDataOptions {
   user: AdminUser | null;
+  withNetwork?: boolean;
   initialSelectedServerId?: number | null;
 }
 
-export function usePanelData({ user, initialSelectedServerId = null }: UsePanelDataOptions) {
+export function usePanelData({ user, initialSelectedServerId = null, withNetwork = true }: UsePanelDataOptions) {
   const [servers, setServers] = useState<Server[]>([]);
   const [selectedServerId, setSelectedServerId] = useState<number | null>(initialSelectedServerId);
   const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
@@ -57,6 +58,9 @@ export function usePanelData({ user, initialSelectedServerId = null }: UsePanelD
     return () => { active.current = null; };
   }, [identity]);
 
+  const wantsNetwork = useRef(withNetwork);
+  useLayoutEffect(() => { wantsNetwork.current = withNetwork; }, [withNetwork]);
+
   const loadData = useCallback(async function loadData(scopes?: ReadonlySet<string>): Promise<void> {
     const queue = active.current;
     if (!queue || queue.identity !== identity) return;
@@ -69,7 +73,7 @@ export function usePanelData({ user, initialSelectedServerId = null }: UsePanelD
       if (queue === active.current) await queue.inFlight;
       return;
     }
-    queue.inFlight = readPanelResources(admin, scopes).then(result => {
+    queue.inFlight = readPanelResources(admin, scopes, wantsNetwork.current).then(result => {
       if (queue !== active.current) return;
       const { plugins, migration, panelIp, servers, subscribers, bridges, settings, errors, requested } = result;
       if (plugins) setPlugins(plugins);
@@ -79,8 +83,8 @@ export function usePanelData({ user, initialSelectedServerId = null }: UsePanelD
         setServers(servers);
         setSelectedServerId(current => current !== null && servers.some(s => s.id === current) ? current : null);
       }
-      if (subscribers) setSubscribers(subscribers);
-      if (bridges) setBridges(bridges);
+      if (wantsNetwork.current && subscribers) setSubscribers(subscribers);
+      if (wantsNetwork.current && bridges) setBridges(bridges);
       if (settings) {
         setPublicUrl(settings.public_url || null);
         setSubscriptionUrl(settings.subscription_url || null);
@@ -109,6 +113,16 @@ export function usePanelData({ user, initialSelectedServerId = null }: UsePanelD
   }, [admin, identity]);
 
   useEffect(() => { void loadData(); }, [loadData]);
+  const previousNetwork = useRef(withNetwork);
+  useEffect(() => {
+    if (withNetwork && !previousNetwork.current) void loadData(new Set(['subscribers', 'bridges']));
+    if (!withNetwork && previousNetwork.current) {
+      setSubscribers([]);
+      setBridges([]);
+      setResourceErrors(({ subscribers: _subscribers, bridges: _bridges, ...rest }) => rest);
+    }
+    previousNetwork.current = withNetwork;
+  }, [withNetwork, loadData]);
 
   const refresh = useCallback((scopes?: string[]) => {
     if (!document.hidden) void loadData(scopes?.length ? new Set(scopes) : undefined);

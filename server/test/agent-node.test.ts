@@ -38,7 +38,8 @@ it('переиспользует одну запись без SSH и запро�
   expect(first.status).toBe(200);
   const {serverId}=first.body;
   expect(first.body).toEqual({serverId:expect.any(Number)});
-  expect(getServer(serverId)).toMatchObject({name:'mypc',host:'homebase',host_id:id,ssh_key:null,ssh_password:null});
+  expect(getServer(serverId)).toMatchObject({name:'mypc',host:'homebase',host_id:id,ssh_key:null,ssh_password:null,
+    protocol:'',awg_port:0,server_private_key:null,preshared_key:null,container_name:''});
   for (const plugin of ['sirena','adguard-home','stalwart-mail','privatebin','librespeed','midnight-protocol','caddy-manager']) {
     expect((await prepare(id,plugin)).body).toEqual({serverId});
   }

@@ -1,3 +1,5 @@
+import { heartbeatOnline } from '../monitoring/heartbeat.js';
+import { features } from '../features/index.js';
 import { inspectWindows, windowsCommand } from './agent-windows-installer.js';
 import { compareVersions } from './version.service.js';
 import { needsLegacyUpgrade, sshUpgrades, upgradingViaSsh, type UpgradeProgress } from './agent-upgrade-state.js';
@@ -5,7 +7,6 @@ import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { db, transaction } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
-import { workers } from '../extensions/workers.js';
 import { HttpError } from '../utils/http.js';
 import { shellQuote } from '../utils/net.js';
 import { trackActivity } from './activity.js';
@@ -135,7 +136,7 @@ async function convert(server: ServerRow, origin: string, pluginId: string | und
         if (pluginId && !automatic && !AgentJobs.automatic(id)) {
           ensureCurrent(server);
           progress.message = 'Установка исполнителя плагина';
-          const pin = workers[pluginId];
+          const pin = features.workers[pluginId];
           const args = [pluginId, pin.sha256, pin.commit].map(shellQuote).join(' ');
           const result = await exec(sudo + '/usr/local/bin/velafall-agent-helper enable-plugin ' + args, {timeoutMs:90000, maxOutputBytes:65536});
           if (result.code !== 0) throw new HttpError(502, 'Исполнитель не установлен. Проверьте Python 3 и доступ ноды к raw.githubusercontent.com.');
@@ -193,14 +194,14 @@ function upgradeTarget(server: ServerRow, hostId: number) {
   if (server.host_id !== hostId || (!server.ssh_key && !server.ssh_password)) {
     throw new HttpError(409, 'Выберите привязанный сервер с сохранёнными данными SSH');
   }
-  const host = db.prepare(`SELECT secret_hash,agent_release,agent_updating,last_seen,interval_seconds,
+  const host = db.prepare(`SELECT secret_hash,agent_release,agent_updating,last_seen,interval_seconds,desired_revision,applied_revision,
     json_extract(metrics_json,'$.version') AS version,json_extract(metrics_json,'$.platform') AS platform
     FROM hosts WHERE id=? AND kind='agent' AND revoked_at IS NULL`).get(hostId);
   if (!host) throw new HttpError(404,'Агент не найден');
   if (!needsLegacyUpgrade(host.version ? String(host.version) : undefined, host.agent_release ? String(host.agent_release) : null)) {
     throw new HttpError(409,'Этот способ доступен только для агентов версии 1.4.0–1.5.x');
   }
-  if (!(Date.now()-Date.parse(String(host.last_seen)) < 1000*(10+3*Number(host.interval_seconds)))) {
+  if (!heartbeatOnline(host)) {
     throw new HttpError(409,'Дождитесь подключения агента');
   }
   if (host.agent_updating || db.prepare(`SELECT 1 FROM agent_jobs WHERE host_id=? AND

@@ -1,6 +1,6 @@
 {
   "name": "velafall-panel",
-  "version": "0.3.65",
+  "version": "0.3.66",
   "description": "Self-hosted Linux server, VPN (AmneziaWG/VLESS), SIEM and plugin management panel",
   "private": true,
   "scripts": {
@@ -8,7 +8,11 @@
     "dev:client": "npm run dev --prefix client",
     "build:client": "npm run build --prefix client",
     "build:server": "npm run build --prefix server",
+    "architecture": "node scripts/architecture.mjs",
+    "check:workers": "node scripts/check-workers.mjs",
     "extensions": "node scripts/extensions.mjs",
+    "build:core": "node scripts/build-core.mjs",
+    "check:core": "node scripts/check-core.mjs",
     "build": "npm run build:client && npm run build:server",
     "start": "npm run start --prefix server"
   },

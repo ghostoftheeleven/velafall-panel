@@ -10,6 +10,20 @@ permissions:
   contents: read
 
 jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+      - run: npm run build:core
+      - run: npm run check:core
+
   server:
     runs-on: ubuntu-latest
     defaults:
@@ -35,10 +49,20 @@ jobs:
           path: catalog-source
           sparse-checkout: |
             /catalog.json
+            /contracts/workers.json
+            /extensions.json
             /plugins/sirena/server.mjs
             /plugins/sirena/client.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ghostoftheeleven/velafall-agent
+          path: agent-source
+          sparse-checkout: /internal/helper/official.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: node ../scripts/check-workers.mjs catalog-source agent-source
       - run: npm test
         env:
           OFFICIAL_CATALOG_FILE: ${{ github.workspace }}/catalog-source/catalog.json

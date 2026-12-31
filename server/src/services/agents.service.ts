@@ -1,7 +1,9 @@
+import { extraMetrics, recordHostPoint, type AgentLimits } from '../monitoring/host-metrics.js';
+import { heartbeatOnline } from '../monitoring/heartbeat.js';
 import { windowsInstaller } from './agent-windows-installer.js';
 import { sshUpgradeInfo } from './agent-upgrade-state.js';
 import { cancelControls, receiveControl, hostUpdates } from './agent-controls.js';
-import { windowsSnapshot, sirenaInstalled } from './sirena-windows.js';
+import { features } from '../features/index.js';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -10,6 +12,7 @@ import { HttpError } from '../utils/http.js';
 import { shellQuote } from '../utils/net.js';
 import { ensureAgentAssets } from './agent-assets.js';
 import { MigrationService } from './migration.service.js';
+import { EventService } from './event.service.js';
 import { AgentJobs } from './agent-jobs.js';
 import { getLocalHost } from './local-host.js';
 import { ServerMetricsService } from './server-metrics.service.js';
@@ -144,6 +147,7 @@ function parseMetrics(input: Record<string, unknown>) {
       (arch !== 'amd64' && arch !== 'arm64') ||
       (windows ? load1 !== null : typeof load1 !== 'number' || !Number.isFinite(load1) || load1 < 0)) throw error;
   const metrics = {
+    ...extraMetrics(input),
     ...(windows ? { platform: 'windows' } : {}),
     version, arch, load1, uptimeSeconds: count(input.uptimeSeconds),
     memoryTotalBytes: count(input.memoryTotalBytes), memoryAvailableBytes: count(input.memoryAvailableBytes),
@@ -153,12 +157,14 @@ function parseMetrics(input: Record<string, unknown>) {
   return metrics;
 }
 
-interface AgentState {
+interface AgentState extends AgentLimits {
+  name: string;
+  agent_online: number | null;
+  previous_uptime: number | null;
   id: number;
   interval_seconds: number;
   desired_revision: number;
   applied_revision: number;
-  sirena_enabled: number;
 }
 
 export function changeInterval(id: number, interval: unknown) {
@@ -176,13 +182,12 @@ function roundPercent(used: number, total: number): number | null {
   return Math.round(Math.min(100, Math.max(0, (used / total) * 100)) * 10) / 10;
 }
 
-function recordAgentServerMetrics(hostId: number, metrics: ReturnType<typeof parseMetrics>): void {
+function recordAgentServerMetrics(host: AgentState, metrics: ReturnType<typeof parseMetrics>): void {
   const servers = db.prepare(`
     SELECT id, name FROM servers
     WHERE host_id = ? AND remote_panel_id IS NULL
       AND COALESCE(ssh_key, '') = '' AND COALESCE(ssh_password, '') = ''
-  `).all(hostId) as Array<{ id: number; name: string }>;
-  if (!servers.length) return;
+  `).all(host.id) as Array<{ id: number; name: string }>;
 
   const ramTotal = metrics.memoryTotalBytes;
   const ramFree = metrics.memoryAvailableBytes;
@@ -191,10 +196,11 @@ function recordAgentServerMetrics(hostId: number, metrics: ReturnType<typeof par
   const diskFree = metrics.diskFreeBytes;
   const diskUsed = Math.max(0, diskTotal - diskFree);
 
+  const swap = metrics.swapTotalBytes === undefined ? null : metrics.swapTotalBytes - (metrics.swapFreeBytes ?? 0);
   const snapshot = {
-    cpu_percent: null,
+    cpu_percent: metrics.cpuPercent ?? null,
     load_1m: metrics.load1 as number | null,
-    cpu_cores: null,
+    cpu_cores: metrics.cpuCores ?? null,
     ram_total: ramTotal,
     ram_used: ramUsed,
     ram_free: ramFree,
@@ -203,25 +209,26 @@ function recordAgentServerMetrics(hostId: number, metrics: ReturnType<typeof par
     disk_used: diskUsed,
     disk_free: diskFree,
     disk_percent: roundPercent(diskUsed, diskTotal),
-    swap_total: null,
-    swap_used: null,
-    swap_free: null,
-    swap_percent: null,
+    swap_total: metrics.swapTotalBytes ?? null,
+    swap_used: swap,
+    swap_free: metrics.swapFreeBytes ?? null,
+    swap_percent: swap === null ? null : roundPercent(swap, metrics.swapTotalBytes ?? 0),
     uptime_seconds: metrics.uptimeSeconds,
   };
 
+  recordHostPoint(host, snapshot, metrics);
   for (const server of servers) {
     const recent = db.prepare(
       "SELECT 1 FROM server_metrics WHERE server_id = ? AND recorded_at > datetime('now', '-55 seconds') LIMIT 1"
     ).get(server.id);
     if (recent) continue;
-    ServerMetricsService.record(server.id, server.name, snapshot);
+    ServerMetricsService.record(server.id, server.name, snapshot, Date.now(), undefined, false);
   }
 }
 
 export function acceptHeartbeat(secret: string | undefined, input: Record<string, unknown>) {
   if (!credential(secret)) throw new HttpError(401, 'Неверный ключ агента');
-  const host = db.prepare("SELECT id,interval_seconds,desired_revision,sirena_enabled FROM hosts WHERE kind='agent' AND secret_hash=? AND revoked_at IS NULL").get(digest(secret)) as AgentState | undefined;
+  const host = db.prepare("SELECT id,name,interval_seconds,desired_revision,agent_online,cpu_alert,ram_alert,disk_alert,json_extract(metrics_json,'$.uptimeSeconds') AS previous_uptime FROM hosts WHERE kind='agent' AND secret_hash=? AND revoked_at IS NULL").get(digest(secret)) as AgentState | undefined;
   if (!host) throw new HttpError(401, 'Неверный ключ агента');
   const revision = input.appliedRevision ?? 0;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) throw new HttpError(400, 'Некорректная ревизия');
@@ -229,21 +236,26 @@ export function acceptHeartbeat(secret: string | undefined, input: Record<string
   const acknowledged = revision <= host.desired_revision &&
     (input.appliedIntervalSeconds === undefined || input.appliedIntervalSeconds === host.interval_seconds) ? revision : 0;
   const metrics = parseMetrics(input);
-  const desired = !!host.sirena_enabled && sirenaInstalled();
-  const report = metrics.platform === 'windows' ? windowsSnapshot(input.sirena, desired) : null;
-  db.prepare(`UPDATE hosts SET hostname=?,metrics_json=?,last_seen=?,applied_revision=?,
-    sirena_snapshot=?,sirena_enabled=? WHERE id=?`)
-    .run(checkHostname(input.hostname), JSON.stringify(metrics), new Date().toISOString(), acknowledged,
-      report ? JSON.stringify(report) : null, Number(!!report && desired), host.id);
-  recordAgentServerMetrics(host.id, metrics);
+  const hostname = checkHostname(input.hostname);
+  const sensor = transaction(() => {
+    const data = features.sensor?.read(host.id, metrics.platform, input);
+    db.prepare(`UPDATE hosts SET hostname=?,metrics_json=?,last_seen=?,applied_revision=?,agent_online=1 WHERE id=?`)
+      .run(hostname, JSON.stringify(metrics), new Date().toISOString(), acknowledged, host.id);
+    return data;
+  });
+  if (host.agent_online === 0) EventService.log('info', 'agent.online', 'Агент №' + host.id + ' снова на связи', { kind: 'host', id: host.id });
+  if (host.previous_uptime !== null && host.previous_uptime > metrics.uptimeSeconds + 5) {
+    EventService.log('info', 'agent.rebooted', 'Агент №' + host.id + ' сообщил об уменьшении времени работы машины', { kind: 'host', id: host.id });
+  }
+  recordAgentServerMetrics(host, metrics);
   return { ok: true, desired: { revision: host.desired_revision, intervalSeconds: host.interval_seconds,
-    ...receiveControl(host.id,input.update,metrics.platform === 'windows',!!report && desired,input.sirena),
-    ...(report ? { sirena: desired } : {}) } };
+    ...receiveControl(host.id, input.update, !!sensor?.enabled, sensor?.report),
+    ...sensor?.desired } };
 }
 
 export function listHosts() {
   const local = getLocalHost();
-  const hasSirena = sirenaInstalled();
+  const extra = features.sensor?.summary();
   const linked = new Map<number, number[]>();
   const ssh = new Map<number, number[]>();
   const links = db.prepare(`SELECT s.id,i.agent_id AS host_id,(coalesce(ssh_key,'')<>'' OR coalesce(ssh_password,'')<>'') AS has_ssh
@@ -259,8 +271,8 @@ export function listHosts() {
     ids.push(id);
     linked.set(host_id, ids);
   }
-  const rows = db.prepare("SELECT id,name,hostname,last_seen,metrics_json,agent_release,agent_updating,sirena_enabled,sirena_snapshot IS NOT NULL AS has_sirena,json_extract(sirena_snapshot,'$.response') AS has_response,interval_seconds,desired_revision,applied_revision FROM hosts WHERE kind='agent' AND revoked_at IS NULL AND id IN (SELECT agent_id FROM server_inventory) ORDER BY id")
-    .all() as unknown as (AgentState & { name: string; hostname: string; last_seen: string; metrics_json: string | null; has_sirena: number; has_response: number | null; agent_release: string | null; agent_updating: number })[];
+  const rows = db.prepare("SELECT id,name,hostname,last_seen,metrics_json,cpu_alert,ram_alert,disk_alert,agent_release,agent_updating,interval_seconds,desired_revision,applied_revision FROM hosts WHERE kind='agent' AND revoked_at IS NULL AND id IN (SELECT agent_id FROM server_inventory) ORDER BY id")
+    .all() as unknown as (AgentState & { name: string; hostname: string; last_seen: string; metrics_json: string | null; agent_release: string | null; agent_updating: number })[];
   const updates = hostUpdates(rows);
   return [
     ...(local ? [local] : []),
@@ -270,13 +282,14 @@ export function listHosts() {
       return {
         ...sshUpgradeInfo(row.id, metrics?.version, row.agent_release, ssh.get(row.id) ?? []),
         ...(update ? { update } : {}),
-        ...(row.has_sirena ? { sirenaAvailable: true, ...(hasSirena ? { sirenaEnabled: !!row.sirena_enabled } : {}) } : {}),
-        ...(row.has_response === 0 ? { sirenaResponse: false } : {}),
+        ...extra?.get(row.id),
         serverIds: linked.get(row.id) ?? [],
         id: row.id, kind: 'agent', name: row.name, hostname: row.hostname,
         intervalSeconds: row.interval_seconds, desiredRevision: row.desired_revision, appliedRevision: row.applied_revision,
         lastSeen: row.last_seen,
-        online: Date.now() - Date.parse(row.last_seen) < 1000 * (10 + 3 * (row.desired_revision === row.applied_revision ? row.interval_seconds : 60)),
+        online: heartbeatOnline(row),
+        connected: AgentJobs.connected(row.id),
+        limits: { cpu: row.cpu_alert, ram: row.ram_alert, disk: row.disk_alert },
         metrics,
       };
     }),
@@ -310,6 +323,7 @@ export function revokeAgent(id: number) {
     const result = db.prepare("UPDATE hosts SET revoked_at=?,metrics_json=NULL,approved_services='[]',management_enabled=0,agent_release=NULL,agent_updating=0,auto_plugins=0,sirena_enabled=0,sirena_snapshot=NULL WHERE id=? AND kind='agent' AND revoked_at IS NULL")
       .run(new Date().toISOString(), id);
     if (!result.changes) throw new HttpError(404, 'Агент не найден');
+    db.prepare('DELETE FROM host_metrics WHERE host_id=?').run(id);
     cancelControls(id);
     AgentJobs.revoke(id);
   });

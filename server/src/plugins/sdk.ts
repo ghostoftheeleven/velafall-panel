@@ -12,7 +12,6 @@ import type { runExclusive } from '../services/provision-queue.js';
 import type { EventService } from '../services/event.service.js';
 import type { LiveService } from '../services/live.service.js';
 import type { MigrationService } from '../services/migration.service.js';
-import type { compatibilityHelpers } from '../extensions/vpn/compatibility.js';
 import type { AcmeDnsService } from '../services/acme-dns.service.js';
 import type { TelegramService } from '../services/telegram.service.js';
 import type { NotificationPayload, NotificationResult } from '../services/notification.service.js';
@@ -93,6 +92,9 @@ export interface PluginRuntimeServiceDefinition {
   status: 'running' | 'stopped' | 'degraded' | 'unknown';
   version?: string | null;
   detail?: string | null;
+  /** UTC timestamp of the last real observation. Omit for a static declaration. */
+  observedAt?: string;
+  staleAfterSeconds?: number;
 }
 
 export interface PluginDeclaredServiceInfo extends PluginRuntimeServiceDefinition {
@@ -103,6 +105,18 @@ export interface PluginHealthReport {
   status: 'ok' | 'warn' | 'bad';
   message?: string;
   details?: Record<string, string | number | boolean>;
+}
+
+export interface ServiceEndpoint {
+  id: string;
+  name: string;
+  port: number;
+  scheme?: 'http' | 'https';
+}
+
+export interface LocalEndpoints {
+  providers: string[];
+  services: (ServiceEndpoint & { pluginId: string; source: 'runtime' | 'docker' })[];
 }
 
 export interface PluginServerContext {
@@ -136,7 +150,7 @@ export interface PluginServerContext {
   migration: {
     isBackgroundPaused: typeof MigrationService.isBackgroundPaused;
   };
-  helpers: ReturnType<typeof compatibilityHelpers>;
+  helpers: object;
   /** Общий ACME v2 DNS-01/Cloudflare TLS-сервис панели */
   tls: {
     validateCloudflareToken: typeof AcmeDnsService.validateCloudflareToken;
@@ -160,6 +174,8 @@ export interface PluginServerContext {
   scheduleInterval: (fn: () => void | Promise<void>, ms: number) => void;
   /** Порты ноды, занятые ядром и другими плагинами (сам плагин из списка исключён) */
   getUsedPorts: (server: ServerRow) => Set<number>;
+  registerLocalEndpoints: (resolve: (serverId: number) => ServiceEndpoint[]) => void;
+  getLocalEndpoints: (serverId: number) => LocalEndpoints;
   /** Действие на ноде перед её удалением из панели с teardown=1 */
   registerNodeTeardown: (handler: (server: ServerRow) => Promise<void>) => void;
   /** Порты, которые плагин занимает/резервирует на указанной ноде */
@@ -185,6 +201,7 @@ export interface PluginServerContext {
   /** Plugin SDK v6: сервисы плагина в общем инвентаре панели */
   services: {
     register: (def: PluginRuntimeServiceDefinition) => void;
+    unregister: (id: string, serverId?: number | null) => void;
   };
   /** Plugin SDK v6: проверка здоровья плагина */
   health: {

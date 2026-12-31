@@ -45,6 +45,7 @@ async function downloadAuthorizedFile(path: string, filename: string, fallback: 
 }
 
 export const adminApi = {
+  getServiceInventory: (id: number) => request<Overview['services']>(`${API_BASE}/overview/services/${id}`, {}, 'Не удалось загрузить сервисы'),
   getOverview: () => request<Overview>(`${API_BASE}/overview`, {}, 'Не удалось загрузить обзор'),
   getCloudflarePanel(): Promise<CloudflarePanelStatus> {
     return request(`${API_BASE}/security/cloudflare`, {}, 'Ошибка загрузки домена панели');

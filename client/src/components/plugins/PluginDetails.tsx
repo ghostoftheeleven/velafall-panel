@@ -94,7 +94,8 @@ export function PluginDetails({ selected, readOnly, onOpenPlugin, closeDetails, 
           </div>
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            {selected.installed && onOpenPlugin && (
+            {selected.requires_full_build && <span className="text-xs text-warn">Нужна полная сборка панели</span>}
+            {!selected.requires_full_build && selected.installed && onOpenPlugin && (
               <button
                 type="button"
                 data-guest-ok
@@ -105,7 +106,7 @@ export function PluginDetails({ selected, readOnly, onOpenPlugin, closeDetails, 
                 <span>Открыть меню</span>
               </button>
             )}
-            {!readOnly && (
+            {!readOnly && !selected.requires_full_build && (
               !selected.installed ? (
                 <button
                   type="button"

@@ -152,7 +152,7 @@ describe('CommandPalette', () => {
 
     expect(within(dialog).getByRole('option', { name: /^Мониторинг/ })).toBeInTheDocument();
     expect(within(dialog).queryByRole('option', { name: /^Провайдеры/ })).toBeNull();
-    expect(within(dialog).queryByRole('option', { name: /^Безопасность/ })).toBeNull();
+    expect(within(dialog).queryByRole('option', { name: /^Настройки/ })).toBeNull();
     expect(within(dialog).queryByRole('option', { name: /^Операции/ })).toBeNull();
     expect(within(dialog).getByRole('option', { name: /Сирена/ })).toBeInTheDocument();
     expect(within(dialog).queryByRole('option', { name: /AmneziaWG/ })).toBeNull();

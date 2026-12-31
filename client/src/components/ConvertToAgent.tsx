@@ -1,3 +1,4 @@
+import { workerManagement } from '#profile/workers';
 import { useEffect, useState } from 'react';
 import { RadioTower } from 'lucide-react';
 import { hostsApi, type AgentConversion } from '../api/hosts';
@@ -25,7 +26,7 @@ export function ConvertToAgent({ server, onChanged, disabled }: Props) {
 function ConversionDialog({ server, onChanged, onClose }: Props & { onClose: () => void }) {
   const { toast } = useFeedback();
   const [url, setUrl] = useState(window.location.origin);
-  const [automatic, setAutomatic] = useState(true);
+  const [automatic, setAutomatic] = useState<boolean>(workerManagement);
   const [state, setState] = useState<AgentConversion['state'] | 'checking' | 'starting' | 'unknown'>('checking');
   const [message, setMessage] = useState('');
   const secure = window.location.protocol === 'https:';
@@ -93,11 +94,11 @@ function ConversionDialog({ server, onChanged, onClose }: Props & { onClose: () 
         <Field label="HTTPS-адрес панели для сервера" type="url" required pattern="https://.+" value={url}
           disabled={busy} onChange={event => setUrl(event.target.value)} />
         <p className="text-xs text-muted">Укажите доступный с ноды адрес этой панели без пути. Требуется доверенный сертификат.</p>
-        <label className="flex items-center gap-2">
+        {workerManagement && <label className="flex items-center gap-2">
           <input type="checkbox" checked={automatic} disabled={busy} onChange={event => setAutomatic(event.target.checked)} />
           Управлять официальными плагинами из панели
-        </label>
-        <p className="text-xs text-muted">Панель сможет устанавливать, обновлять и настраивать официальные плагины на этом сервере с правами root. Без этого каждую службу придётся разрешать отдельной командой.</p>
+        </label>}
+        {workerManagement &&         <p className="text-xs text-muted">Панель сможет устанавливать, обновлять и настраивать официальные плагины на этом сервере с правами root. Без этого каждую службу придётся разрешать отдельной командой.</p>}
         {busy && <p role="status">{message || (state === 'checking' ? 'Проверяем состояние…' : 'Подключаем агент…')}</p>}
         {!busy && message && <p role="alert" className="text-bad break-words">{message}</p>}
       </> : <p role="alert">Откройте панель по HTTPS для установки агента.</p>}

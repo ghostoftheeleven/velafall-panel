@@ -1,3 +1,4 @@
+import { profile } from '#profile/index';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Building2, Globe2, Map as MapIcon, LayoutGrid, ArrowRight, ArrowLeft, RefreshCw, CheckSquare, BarChart2 } from 'lucide-react';
 import { useServerInventory } from '../hooks/useServerInventory';
@@ -11,7 +12,8 @@ import { buildServerList, metricTone, withAgentStatus } from './servers/serverLi
 import { ServerFilters } from './servers/ServerFilters';
 import { useServerFilters } from './servers/useServerFilters';
 import { ServerRow } from './servers/ServerRow';
-import type { Bridge, Server, Subscriber } from '../types';
+import { ServerServices } from './ServerServices';
+import type { Bridge, Server, Subscriber, CatalogPluginItem } from '../types';
 import { nodeKey, type Selection } from '../topology/model';
 import { TopologyMap } from './TopologyMap';
 import { NodeDetails } from './NodeDetails';
@@ -19,7 +21,7 @@ import { NodeResources } from './NodeResources';
 import { ServerMetricsCompareModal } from './ServerMetricsCompareModal';
 import { NetworkOverview } from './NetworkOverview';
 import { BridgeInspector, CountryInspector } from './TopologyInspectors';
-import { ProbesCard } from './ProbesCard';
+import { ProbesCard } from '#profile/views';
 import { PluginWidgetsRow } from './PluginWidgetsRow';
 import { NodeCountry } from './NodeCountry';
 import { SERVER_INDICATOR_DOT, SERVER_INDICATOR_LABEL, serverIndicator, freshMetrics, fleetLoad } from '../serverHealth';
@@ -30,6 +32,8 @@ const TopologyCity = lazy(() => import('./TopologyCity').then(({ TopologyCity })
 type ViewMode = 'overview' | 'map' | 'globe' | 'city';
 
 interface ServersViewProps {
+  plugins?: CatalogPluginItem[];
+  onMapVisible?: (visible: boolean) => void;
   owner?: string;
   inventoryEnabled?: boolean;
   showList?: boolean;
@@ -53,6 +57,7 @@ const statusLabel = (server: Server): string => SERVER_INDICATOR_LABEL[serverInd
 
 export const ServersView: React.FC<ServersViewProps> = (props) => {
   const { bridges, subscribers, selectedServerId, onSelectServer: selectServer, onServerChanged } = props;
+  const network = !!profile.extensionFor && (!props.plugins || props.plugins.some(p => profile.extensionFor?.(p.id)));
   const canManage = !props.readOnly && !props.operator;
   const bulk = useBulkServers(onServerChanged);
   const { bulkMode, selectedIds, bulkBusy, toggleSelect } = bulk;
@@ -60,6 +65,11 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
   const servers = props.servers.map(s => withAgentStatus(s, inventory.byServer.get(s.id)));
   const [mode, changeMode] = useStoredChoice<ViewMode>('dementia.servers.view.v2',
     ['overview', 'map', 'globe', 'city'], props.showList || !servers.length ? 'overview' : undefined);
+  const onMapVisible = props.onMapVisible;
+  useEffect(() => {
+    onMapVisible?.(mode !== 'overview' && selectedServerId == null);
+    return () => onMapVisible?.(false);
+  }, [mode, selectedServerId, onMapVisible]);
   const { refresh } = inventory;
   const changed = useCallback(() => { refresh(); onServerChanged(); }, [refresh, onServerChanged]);
   const agentCard = (server: Server) => {
@@ -213,7 +223,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
               <NodeCountry key={`country-${activeServer.id}`} server={activeServer} readOnly={!canManage} onChanged={props.onServerChanged} />
               <div className="pt-2 border-t border-line/70 space-y-2 text-xs">
                 <div className="text-muted">Установленные сервисы</div>
-                {activeBadges.length > 0 ? (
+                {canManage && props.plugins ? <ServerServices key={activeServer.id} id={activeServer.id} plugins={props.plugins} /> : activeBadges.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5">
                     {activeBadges.map((badge) => (
                       <span key={badge} className="px-2.5 py-1 rounded-full bg-soft border border-line text-ink font-medium">
@@ -224,9 +234,9 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
                 ) : (
                   <p className="text-faint">На этом сервере сервисы плагинов пока не развёрнуты.</p>
                 )}
-                <p className="text-faint">
+                {!props.plugins && <p className="text-faint">
                   Установка и настройка сервисов выполняется в разделах соответствующих плагинов в боковом меню.
-                </p>
+                </p>}
               </div>
             </div>
           </div>
@@ -299,6 +309,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           <div role="group" aria-label="Действия со списком серверов" className="flex items-center gap-2 flex-wrap">
             {props.inventoryEnabled && <button type="button" className="grid place-items-center min-h-10 min-w-10 text-muted hover:text-brand"
               aria-label="Обновить мониторинг" onClick={changed}><RefreshCw size={16} /></button>}
+            {canManage && inventory.entries.some(h => h.kind === 'agent') &&
+              <a className="inline-flex items-center min-h-10 rounded-lg btn-press border border-line px-3 text-xs" href="#/operations">Задания агентов</a>}
             {compareButton}
             {canManage && servers.length > 0 && (
               <button
@@ -316,7 +328,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           </div>
         </div>
 
-        {bulkMode && canManage && <BulkToolbar bulk={bulk} servers={servers} cards={cards} />}
+        {bulkMode && canManage && <BulkToolbar network={network} bulk={bulk} servers={servers} cards={cards} />}
         <ServerFilters filters={filters} list={list} total={total} showFavorites={!!props.owner && servers.length > 0}>
           {mobileSubtabs}
         </ServerFilters>
@@ -367,7 +379,7 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
           </div>
         ) : !inventory.loading && props.inventoryEnabled && <button className="control-field" onClick={props.onAddServer}>Добавить первый сервер</button>}
 
-        <ProbesCard readOnly={!canManage} onChanged={props.onServerChanged} />
+        {network && ProbesCard && <ProbesCard readOnly={!canManage} onChanged={props.onServerChanged} />}
         {compareModal}
       </div>
     );
@@ -451,8 +463,8 @@ export const ServersView: React.FC<ServersViewProps> = (props) => {
             <CountryInspector code={String(valid.id)} servers={servers} bridges={bridges} subscribers={subscribers} />
           ) : (
             <>
-              <NetworkOverview servers={servers} bridges={bridges} onSelect={selectOnMap} />
-              <ProbesCard readOnly={!canManage} onChanged={props.onServerChanged} />
+              <NetworkOverview network={network} servers={servers} bridges={bridges} onSelect={selectOnMap} />
+              {network && ProbesCard && <ProbesCard readOnly={!canManage} onChanged={props.onServerChanged} />}
             </>
           )}
           {valid && valid.kind !== 'server' && (

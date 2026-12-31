@@ -7,11 +7,11 @@ import { shellQuote } from '../utils/net.js';
 import { serviceAgent, serviceInfo } from '../services/service-workers.js';
 import { removeDockerService, replaceDockerService } from '../services/plugin-docker-ssh.js';
 import { SshService } from '../services/ssh.service.js';
-import { ProvisionService, runExclusive } from '../services/provision.service.js';
+import { getServerCredentials } from '../services/server-credentials.js';
 import { EventService } from '../services/event.service.js';
 import { getUsedPortsForServer } from '../services/plugin-runtime.service.js';
 import { readCatalog, getCatalogEntry, catalogItem, type CatalogEntry } from './catalog.js';
-import { runPluginExclusive } from '../services/provision-queue.js';
+import { runExclusive, runPluginExclusive } from '../services/provision-queue.js';
 import { renderTemplate, normalizeDockerInputValues, resolveEnv, readInstanceConfig, writeInstanceConfig, type StoredInstanceConfig } from './docker-config.js';
 import { containerNameFor, BUNDLED_PLUGIN_SCRIPTS, pluginHostDir, dockerScript, dockerCommand } from './docker-command.js';
 
@@ -172,7 +172,7 @@ async function installOnServerInternal(serverId: number, pluginId: string, rawIn
   const { runArgs, hostDir } = dockerCommand(plugin, spec, env);
   const scriptContent = await dockerScript(plugin, spec);
 
-  const credentials = ProvisionService.getCredentials(server);
+  const credentials = getServerCredentials(server);
   const sudo = SshService.sudo(credentials);
 
   await runExclusive(serverId, async () => {
@@ -240,7 +240,7 @@ function dockerInstanceContext(serverId: number, pluginId: string) {
 export async function restartOnServer(serverId: number, pluginId: string): Promise<ServerPluginInstanceInfo> {
   return runPluginExclusive(pluginId, async () => {
     const { server, plugin, row } = dockerInstanceContext(serverId, pluginId);
-    const credentials = ProvisionService.getCredentials(server);
+    const credentials = getServerCredentials(server);
     const sudo = SshService.sudo(credentials);
 
     await runExclusive(serverId, async () => {
@@ -267,7 +267,7 @@ export async function updateOnServer(serverId: number, pluginId: string): Promis
 export async function logsOnServer(serverId: number, pluginId: string, tail = 100): Promise<{ logs: string }> {
   const { server, row } = dockerInstanceContext(serverId, pluginId);
   const safeTail = Math.min(500, Math.max(1, Number.isFinite(tail) ? Math.trunc(tail) : 100));
-  const credentials = ProvisionService.getCredentials(server);
+  const credentials = getServerCredentials(server);
   const sudo = SshService.sudo(credentials);
   const res = await runExclusive(serverId, async () =>
     await serviceAgent(pluginId).run(server, 'inspect', { tail: safeTail }) ?? SshService.executeCommand(
@@ -286,7 +286,7 @@ export async function checkOnServer(serverId: number, pluginId: string): Promise
   const server = localServer(serverId);
 
   const container = containerNameFor(pluginId);
-  const credentials = ProvisionService.getCredentials(server);
+  const credentials = getServerCredentials(server);
   const sudo = SshService.sudo(credentials);
 
   await runExclusive(serverId, async () => {
@@ -319,7 +319,7 @@ export async function removeFromServer(serverId: number, pluginId: string): Prom
     const entry = readCatalog(pluginId).entries.get(pluginId);
     const installedSpec = entry && installedDocker(entry);
     const hostDir = bundled?.hostDir ?? (installedSpec?.script_url ? pluginHostDir(pluginId) : null);
-    const credentials = ProvisionService.getCredentials(server);
+    const credentials = getServerCredentials(server);
     const sudo = SshService.sudo(credentials);
 
     await runExclusive(serverId, async () => {

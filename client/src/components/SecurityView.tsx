@@ -18,11 +18,8 @@ import { Fail2banCard } from './security/Fail2banCard';
 import { PanelIpCard } from './security/PanelIpCard';
 import { DatabaseMaintenanceCard } from './security/DatabaseMaintenanceCard';
 
-const groups = [
-  ['protection', 'Защита и IP'], ['access', 'Доступ и API'], ['notifications', 'Уведомления'],
-  ['backups', 'Копии и перенос'], ['panel', 'Панель и меню'],
-] as const;
-export type SecurityGroup = typeof groups[number][0];
+import { settingsGroups as groups, type SecurityGroup } from '../navigation';
+export type { SecurityGroup } from '../navigation';
 
 export const SecurityView: React.FC<{
   group: SecurityGroup;

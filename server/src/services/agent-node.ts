@@ -1,9 +1,9 @@
 import { db, transaction } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
-import { assertEndpointFree, insertServer } from '../extensions/vpn/routes/server-store.js';
+import { insertMachine } from '../inventory/machines.js';
+import { features } from '../features/index.js';
 import { HttpError } from '../utils/http.js';
 import { isValidHost } from '../utils/net.js';
-import { DEFAULT_VLESS_PORT } from '../utils/vless-params.js';
 import { agentInventory, assertAgentHost } from './agent-management.js';
 import { configureWorker, pluginWorkers } from './agent-tasks.js';
 import { upgradingViaSsh } from './agent-upgrade-state.js';
@@ -54,24 +54,27 @@ export function prepareAgentNode(hostId: number, pluginId: string, address?: str
       return Number(bound.id);
     }
 
-    const needsAddress = !!worker.protocol || pluginId === 'rustdesk';
+    const needsAddress = features.profiles[pluginId]?.input === 'address';
     if (needsAddress && !endpoint) throw new HttpError(400, 'Укажите адрес сервера, доступный клиентам');
-    const protocol = worker.protocol === 'vless' ? 'vless' : 'awg';
+    const protocol = worker.protocol;
     // Share an agent-only node across services. Never take over an SSH record,
     // a disconnected registration, or an active VPN.
     const reuse = nodes.find(n => !n.ssh_password && !n.ssh_key &&
       (!endpoint || n.host.toLowerCase() === endpoint.toLowerCase()) &&
-      (!worker.protocol || (n.protocol === protocol && !n.agent_plugin_id && n.status === 'uninstalled' && n.deployed_port == null)));
+      (!worker.protocol || ((!n.protocol || n.protocol === protocol) && !n.agent_plugin_id && n.status === 'uninstalled' && n.deployed_port == null)));
     let id = reuse?.id;
     if (!id) {
       const target = endpoint || localAddress(hostId, String(host.hostname));
-      const port = protocol === 'vless' ? DEFAULT_VLESS_PORT : 51820;
-      assertEndpointFree(target, port, protocol);
-      id = insertServer({
-        name: String(host.name), host: target, sshPort: 22, sshUser: 'root', sshPassword: null, sshKey: null,
-        awgPort: port, subnet: protocol === 'vless' ? '' : '10.8.0.1/24', protocol,
-      });
-      db.prepare('UPDATE servers SET host_id=? WHERE id=?').run(hostId,id);
+      if (protocol) {
+        if (!features.newProtocolNode) throw new HttpError(409, 'Провайдер протокола недоступен');
+        id = features.newProtocolNode(protocol, String(host.name), target);
+        db.prepare('UPDATE servers SET host_id=? WHERE id=?').run(hostId,id);
+      } else {
+        id = insertMachine({ name: String(host.name), host: target, agentId: hostId });
+      }
+    } else if (protocol && reuse && !reuse.protocol) {
+      if (!features.prepareProtocol) throw new HttpError(409, 'Провайдер протокола недоступен');
+      features.prepareProtocol(reuse, protocol);
     }
     configureWorker(hostId,id,pluginId,true);
     return id;

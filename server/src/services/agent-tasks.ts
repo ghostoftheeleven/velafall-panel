@@ -1,8 +1,8 @@
+import { features } from '../features/index.js';
 import { activePlugins, type ActivePlugin } from '../plugins/installed.js';
 import { assignServiceWorker, isServiceWorker, serviceInfo, workerManifest } from './service-workers.js';
 import { db } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
-import { workers } from '../extensions/workers.js';
 import { HttpError } from '../utils/http.js';
 import { AgentJobs } from './agent-jobs.js';
 import { PluginRuntime } from './plugin-runtime.service.js';
@@ -14,7 +14,7 @@ function protocolInfo(plugin?: ActivePlugin) {
   const manifest = workerManifest(plugin);
   if (manifest?.kind !== 'runtime') return;
   const protocol = PluginRuntime.agentProtocol(manifest.id, manifest.version);
-  if (protocol) return { protocol, name: String(manifest.name || manifest.id) };
+  if (protocol && features.profiles[manifest.id]?.protocol === protocol) return { protocol, name: String(manifest.name || manifest.id) };
 }
 
 function provider(id: string) {
@@ -23,7 +23,7 @@ function provider(id: string) {
 
 export function workerForProtocol(protocol: string) {
   const installed = activePlugins();
-  return Object.keys(workers).find(id => protocolInfo(installed.get(id))?.protocol === protocol);
+  return Object.keys(features.workers).find(id => protocolInfo(installed.get(id))?.protocol === protocol);
 }
 
 export function pluginWorkers(hostId: number, installed = activePlugins()) {
@@ -41,15 +41,19 @@ export function pluginWorkers(hostId: number, installed = activePlugins()) {
     selected.set(server_id, host_id);
     bindings.set(plugin_id, selected);
   }
-  return Object.entries(workers).flatMap(([pluginId, pin]) => {
+  return Object.entries(features.workers).flatMap(([pluginId, pin]) => {
     const plugin = installed.get(pluginId);
+    const availability = (compatible: boolean) => {
+      const readiness = compatible ? AgentJobs.workerStatus(hostId, pluginId, pin.sha256) : 'incompatible';
+      return { readiness, ready: ['ready', 'download', 'unverified'].includes(readiness) };
+    };
     if (isServiceWorker(pluginId)) {
       const service = serviceInfo(plugin);
       const selected = bindings.get(pluginId);
       if (!service && !linked.some(row => selected?.has(Number(row.id)))) return [];
       return [{
         pluginId, ...pin, name: service?.name ?? pluginId, protocol: undefined,
-        ready: !!service && AgentJobs.supports(hostId, pluginId),
+        ...availability(!!service),
         servers: linked.filter(row => row.host_id === hostId || selected?.has(Number(row.id)))
           .map(row => ({ id: row.id, name: row.name, ...(row.has_ssh ? {hasSsh:true} : {}), enabled: row.host_id === hostId && selected?.get(Number(row.id)) === hostId })),
       }];
@@ -58,7 +62,7 @@ export function pluginWorkers(hostId: number, installed = activePlugins()) {
     if (!current && !linked.some(row => row.agent_plugin_id === pluginId)) return [];
     return [{
       pluginId, name: current?.name ?? pluginId, protocol: current?.protocol,
-      ready: !!current && AgentJobs.supports(hostId, pluginId),
+      ...availability(!!current),
       ...pin,
       servers: linked.filter(row => row.agent_plugin_id === pluginId || row.protocol === current?.protocol)
         .map(row => ({ id: row.id, name: row.name, ...(row.has_ssh ? {hasSsh:true} : {}), enabled: row.host_id === hostId && row.agent_plugin_id === pluginId })),
@@ -80,6 +84,9 @@ export function setWorkerTransport(hostId: number, serverId: number, pluginId: s
   if (!server) throw new HttpError(409, 'Сначала свяжите сервер с агентом');
   if (db.prepare("SELECT 1 FROM agent_jobs WHERE server_id=? AND (state IN ('queued','running') OR (state='unknown' AND expires_at>?))")
     .get(serverId, Date.now())) throw new HttpError(409, 'Дождитесь завершения заданий сервера');
+  if (enabled && features.workers[pluginId] && AgentJobs.workerStatus(hostId, pluginId, features.workers[pluginId].sha256) === 'outdated') {
+    throw new HttpError(409, 'Сначала обновите локальный исполнитель плагина');
+  }
   if (isServiceWorker(pluginId)) {
     if (enabled && !server.host_id && server.agent_plugin_id) {
       throw new HttpError(409, 'Сначала подтвердите привязку VPN к новому агенту');
@@ -134,7 +141,7 @@ export async function pluginTask(server: ServerRow, pluginId: string, operation:
     throw new HttpError(409, 'Обновите агент один раз в разделе «Управление агентом»');
   }
   const result = await AgentJobs.task(hostId, server.id, pluginId, operation, payload, authorized,
-    shaCapable ? workers[pluginId].sha256 : undefined);
+    shaCapable ? features.workers[pluginId].sha256 : undefined);
   if (result.code === 125) {
     throw new HttpError(409, automatic
       ? 'Агент не смог проверить исполнитель. Проверьте доступ к официальному каталогу и версию панели.'

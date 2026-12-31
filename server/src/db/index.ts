@@ -1220,6 +1220,24 @@ const migrations: Array<() => void> = [
     addColumn('events', 'audit_service TEXT');
     addColumn('events', 'audit_port INTEGER');
   },
+  // v58: monitoring belongs to the enrolled machine, independently of any plugin binding.
+  () => {
+    addColumn('hosts', 'agent_online INTEGER');
+    addColumn('hosts', 'cpu_alert INTEGER NOT NULL DEFAULT 90');
+    addColumn('hosts', 'ram_alert INTEGER NOT NULL DEFAULT 90');
+    addColumn('hosts', 'disk_alert INTEGER NOT NULL DEFAULT 90');
+    db.exec(`
+      CREATE TABLE host_metrics (
+        host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+        sampled_at INTEGER NOT NULL,
+        cpu REAL, ram REAL, disk REAL, swap REAL, rx INTEGER, tx INTEGER, uptime INTEGER,
+        PRIMARY KEY(host_id, sampled_at)
+      );
+      CREATE INDEX host_metrics_age ON host_metrics(sampled_at);
+      CREATE INDEX agent_jobs_recent ON agent_jobs(created_at DESC);
+      CREATE INDEX agent_controls_recent ON agent_controls(created_at DESC);
+    `);
+  },
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

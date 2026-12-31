@@ -1,3 +1,4 @@
+import { features } from '../features/index.js';
 import type { PluginInstance, LoadedPluginModule } from './instance.js';
 import type { PluginServerContext, PluginRuntimeAccess } from './sdk.js';
 import { restrictContext } from './permissions.js';
@@ -7,7 +8,6 @@ import {
   normalizePluginMenuItems, normalizeProtocolName, validProtocolProvider,
 } from './declarations.js';
 import { serviceAgent } from '../services/service-workers.js';
-import { openSirenaStore } from '../services/sirena-store.js';
 import type express from 'express';
 import { db, getSetting, setSetting, transaction } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
@@ -19,7 +19,7 @@ import { runExclusive } from '../services/provision-queue.js';
 import { EventService } from '../services/event.service.js';
 import { LiveService } from '../services/live.service.js';
 import { MigrationService } from '../services/migration.service.js';
-import { compatibilityHelpers } from '../extensions/vpn/compatibility.js';
+import { getServerCredentials } from '../services/server-credentials.js';
 import { AcmeDnsService } from '../services/acme-dns.service.js';
 import { TelegramService } from '../services/telegram.service.js';
 import { NotificationService, type NotificationPayload } from '../services/notification.service.js';
@@ -32,10 +32,10 @@ export async function registerPlugin(
   mod: LoadedPluginModule,
   access: PluginRuntimeAccess,
   getUsedPorts: PluginServerContext['getUsedPorts'],
+  getLocalEndpoints: PluginServerContext['getLocalEndpoints'],
 ) {
   const { id: pluginId, version } = state;
   const agent = serviceAgent(pluginId, version);
-  const { ProvisionService } = await import('../services/provision.service.js');
   const ctx: PluginServerContext = {
     pluginId,
     version,
@@ -56,7 +56,7 @@ export async function registerPlugin(
       sudo: SshService.sudo.bind(SshService),
       shellQuote,
       getCredentials: server => ({
-        ...ProvisionService.getCredentials(server),
+        ...getServerCredentials(server),
         ...(agent.enabled(server) ? { agentOnly: true } : {}),
       }),
       runExclusive,
@@ -64,7 +64,7 @@ export async function registerPlugin(
     events: { log: EventService.log.bind(EventService) },
     live: { notify: LiveService.notify.bind(LiveService) },
     migration: { isBackgroundPaused: MigrationService.isBackgroundPaused.bind(MigrationService) },
-    helpers: compatibilityHelpers(),
+    helpers: features.helpers?.() ?? {},
     tls: {
       validateCloudflareToken: AcmeDnsService.validateCloudflareToken.bind(AcmeDnsService),
       getPanelCloudflareToken: AcmeDnsService.getPanelCloudflareToken.bind(AcmeDnsService),
@@ -100,6 +100,10 @@ export async function registerPlugin(
       }
     },
     getUsedPorts,
+    getLocalEndpoints,
+    registerLocalEndpoints(resolve) {
+      if (typeof resolve === 'function') state.endpoints.push(resolve);
+    },
     registerNodeTeardown: (handler) => {
       if (typeof handler === 'function') state.nodeTeardowns.push(handler);
     },
@@ -125,7 +129,12 @@ export async function registerPlugin(
     services: {
       register(def) {
         const service = normalizeDeclaredService(def);
-        if (service) state.declaredServices.set(service.id, service);
+        if (service) state.declaredServices.set((service.serverId ?? 0) + ':' + service.id, service);
+      },
+      unregister(id, serverId) {
+        if (typeof id === 'string' && (serverId == null || Number.isSafeInteger(serverId) && serverId > 0)) {
+          state.declaredServices.delete((serverId ?? 0) + ':' + id);
+        }
       },
     },
     health: {
@@ -153,11 +162,12 @@ export async function registerPlugin(
   restrictContext(ctx, access);
 
   // Ограничения манифеста проверяются до открытия отдельного хранилища.
-  if (pluginId === 'sirena' && Object.hasOwn(ctx, 'db')) {
-    const sirena = openSirenaStore(db);
-    state.closeStore = sirena.close;
-    ctx.db = sirena.db;
-    ctx.transaction = sirena.transaction;
+  const store = features.stores?.get(pluginId);
+  if (store && Object.hasOwn(ctx, 'db')) {
+    const dedicated = store(db);
+    state.closeStore = dedicated.close;
+    ctx.db = dedicated.db;
+    ctx.transaction = dedicated.transaction;
     ctx.asyncHandler = <T extends express.Request = express.Request>(fn: Parameters<typeof asyncHandler<T>>[0]) =>
       asyncHandler<T>((req, res, next) => state.hold(() => fn(req, res, next)));
   }

@@ -1,4 +1,3 @@
-import { vpnApi } from '../extensions/vpn/api';
 import type {
   MetricsRange,
   Server,
@@ -17,10 +16,9 @@ export interface PanelOperation {
   to?: string | null;
 }
 
-export type { SyncJob } from '../extensions/vpn/api';
+export type { SyncJob } from '#profile/index';
 
 export const serversApi = {
-  ...vpnApi,
   getPanelOperations(): Promise<PanelOperation[]> {
     return request(`${API_BASE}/overview/operations`, {}, 'Ошибка загрузки операций панели');
   },

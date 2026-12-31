@@ -1,6 +1,6 @@
 import { useServerReboot } from '../hooks/useServerReboot';
 import { ConvertToAgent } from './ConvertToAgent';
-import { providerFor } from '../extensions/vpn/providers';
+import { profile } from '#profile/index';
 import React, { useState } from 'react';
 import {
   Server as ServerIcon,
@@ -86,6 +86,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
   const handleSync = async () => {
     setBusySync(true);
     try {
+      if (!api.syncServer) return;
       const result = await api.syncServer(server.id);
       if (!result.success) {
         toast(result.error ?? 'Не удалось синхронизировать ноду', 'error');
@@ -154,10 +155,10 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
 
   const handleDelete = async () => {
     if (!(await confirm({ title: 'Удалить сервер?', message: `Удалить сервер "${server.name}" из панели вместе со всеми его клиентами?`, danger: true, confirmLabel: 'Удалить' }))) return;
-    const protocolName = providerFor(server.protocol).name;
+    const protocolName = server.protocol && profile.providerFor?.(server.protocol)?.name;
     const badges = server.plugin_badges ?? [];
     const managedServices = [
-      ...(server.status !== 'uninstalled' && !badges.includes(protocolName) ? [protocolName] : []),
+      ...(protocolName && server.status !== 'uninstalled' && !badges.includes(protocolName) ? [protocolName] : []),
       ...badges,
     ];
     const teardown = managedServices.length > 0 && (await confirm({
@@ -193,7 +194,7 @@ export const NodeDetails: React.FC<NodeDetailsProps> = ({
   const indicator = serverIndicator(server);
   const initialTags = server.tags ?? [];
   const tagsDirty = tagDraft.length !== initialTags.length || tagDraft.some((tag, index) => tag !== initialTags[index]);
-  const showSync = !partner && canSyncServer && server.status !== 'uninstalled' && server.status !== 'installing';
+  const showSync = !!profile.protocolUpdate && !partner && canSyncServer && server.status !== 'uninstalled' && server.status !== 'installing';
   const showTags = !partner && canEditTags;
 
   return (

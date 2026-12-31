@@ -115,7 +115,7 @@ describe('#29 конфигурации без PreSharedKey', () => {
 
 describe('#30 дубли серверов', () => {
   const newServer = (host: string, awgPort?: number) => ({
-    name: 'S', host, ssh_password: 'pw', ...(awgPort ? { awg_port: awgPort } : {}),
+    protocol: 'awg', name: 'S', host, ssh_password: 'pw', ...(awgPort ? { awg_port: awgPort } : {}),
   });
 
   it('не позволяет добавить второй сервер с тем же адресом и портом AmneziaWG', async () => {

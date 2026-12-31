@@ -2,23 +2,82 @@ import { managedServers } from '../services/agent-conversion.js';
 import { Router } from 'express';
 import { db, transaction } from '../db/index.js';
 import { SshService } from '../services/ssh.service.js';
-import { ProvisionService } from '../services/provision.service.js';
+import { features } from '../features/index.js';
+import { getServerCredentials } from '../services/server-credentials.js';
+import { rebootServer } from '../inventory/reboot.js';
+import { PluginRuntime } from '../services/plugin-runtime.service.js';
+import { isExclusiveBusy } from '../services/provision-queue.js';
 import { ServerMetricsService } from '../services/server-metrics.service.js';
 import { PluginService } from '../services/plugin.service.js';
 import { asyncHandler, HttpError, parseId } from '../utils/http.js';
-import { ProbeService } from '../services/probe.service.js';
 import { LiveService } from '../services/live.service.js';
 import { EventService } from '../services/event.service.js';
 import { parseServerTags, normalizeServerTags, getServerOr404, getLocalServerOr404 } from './server-data.js';
-import { serializeServer, selectServerWithCounts, listServers } from '../extensions/vpn/routes/server-store.js';
-import { vpnServerRoutes, syncSelectedServers } from '../extensions/vpn/routes/servers.js';
+import { serializeServer, selectServerWithCounts, listServers, createMachine, updateMachine } from '../inventory/machines.js';
 
 export const serversRouter = Router();
 
 export { parseServerTags, normalizeServerTags, serializeServer };
 
-// Keep /operations ahead of /:id in the legacy HTTP namespace.
-serversRouter.use(vpnServerRoutes);
+// Common machine lifecycle runs without an extension. Explicit profiles retain their legacy routes.
+serversRouter.post('/', (req, res, next) => {
+  const data = req.body ?? {};
+  if (features.handlesCreation?.(data)) return next();
+  if (data.protocol || data.agent_host_id != null) throw new HttpError(409, 'Провайдер протокола недоступен');
+  const id = createMachine(data);
+  const server = serializeServer(selectServerWithCounts(id));
+  EventService.log('info', 'server.created', 'Добавлен сервер «' + data.name + '»', { kind: 'server', id });
+  res.status(201).json(server);
+});
+
+serversRouter.put('/:id', (req, res, next) => {
+  const id = parseId(req.params.id);
+  const row = getLocalServerOr404(id);
+  const body = req.body ?? {};
+  if (row.protocol) {
+    if (!features.serverRoutes) throw new HttpError(409, 'Для изменения нужен провайдер установленного профиля');
+    return next();
+  }
+  if (isExclusiveBusy(id)) throw new HttpError(409, 'Дождитесь окончания операции');
+  if (features.handlesUpdate?.(body)) {
+    if (!features.prepareProtocol || typeof body.protocol !== 'string' || Object.keys(body).length !== 1) {
+      throw new HttpError(400, 'Сначала выберите профиль сервера');
+    }
+    features.prepareProtocol(row, body.protocol);
+  } else {
+    if (body.protocol) throw new HttpError(409, 'Провайдер протокола недоступен');
+    updateMachine(row, body);
+  }
+  EventService.log('info', 'server.updated', 'Изменены настройки сервера №' + id, { kind: 'server', id });
+  res.json(serializeServer(selectServerWithCounts(id)));
+});
+
+serversRouter.delete('/:id', asyncHandler(async (req, res, next) => {
+  const id = parseId(req.params.id);
+  const row = getLocalServerOr404(id);
+  res.once('finish', () => {
+    if (res.statusCode >= 200 && res.statusCode < 300) PluginRuntime.forgetNode(id);
+  });
+  if (row.protocol) {
+    if (!features.serverRoutes) throw new HttpError(409, 'Для удаления нужен провайдер установленного профиля');
+    return next();
+  }
+  if (isExclusiveBusy(id)) throw new HttpError(409, 'Дождитесь окончания операции');
+  features.beforeDelete?.(row);
+  if (req.query.teardown === '1') {
+    try { await PluginRuntime.runNodeTeardowns(row); }
+    catch (error) { if (req.query.force !== '1') throw error; }
+  }
+  const fresh = getLocalServerOr404(id);
+  if (fresh.protocol || isExclusiveBusy(id)) throw new HttpError(409, 'Состояние сервера изменилось');
+  features.beforeDelete?.(fresh);
+  db.prepare('DELETE FROM servers WHERE id=?').run(id);
+  EventService.log('info', 'server.deleted', 'Удалён сервер «' + row.name + '»', { kind: 'server', id });
+  res.json({ success: true });
+}));
+
+// Keep /operations ahead of /:id. No feature router is mounted in a standalone build.
+serversRouter.use((req, res, next) => features.serverRoutes ? features.serverRoutes(req, res, next) : next());
 
 // GET all servers (опциональная фильтрация по ?tag=...)
 serversRouter.get('/', (req, res) => {
@@ -39,7 +98,8 @@ serversRouter.post('/bulk', asyncHandler(async (req, res) => {
     throw new HttpError(400, 'Неизвестное групповое действие (допустимо: sync, add_tag, remove_tag, probe)');
   }
   if (action === 'probe') {
-    ProbeService.startManualRun();
+    if (!features.runProbes) throw new HttpError(409, 'Проверки недоступны');
+    features.runProbes();
     return res.json({ success: true, action: 'probe' });
   }
   if (!Array.isArray(body.server_ids) || body.server_ids.length === 0 || body.server_ids.length > 100) {
@@ -68,7 +128,8 @@ serversRouter.post('/bulk', asyncHandler(async (req, res) => {
     return res.json({ success: true, action, tag, updated_ids: updatedIds });
   }
 
-  res.json(await syncSelectedServers(serverIds));
+  if (!features.syncSelected) throw new HttpError(409, 'Синхронизация недоступна');
+  res.json(await features.syncSelected(serverIds));
 }));
 
 // Обновление тегов отдельного сервера
@@ -198,7 +259,7 @@ serversRouter.put('/:id/country', (req, res) => {
 // POST test SSH connection
 serversRouter.post('/:id/test-ssh', asyncHandler(async (req, res) => {
   const server = getLocalServerOr404(parseId(req.params.id));
-  const result = await SshService.testConnection(ProvisionService.getCredentials(server));
+  const result = await SshService.testConnection(getServerCredentials(server));
   res.json(result);
 }));
 
@@ -206,8 +267,8 @@ serversRouter.post('/:id/test-ssh', asyncHandler(async (req, res) => {
 serversRouter.post('/:id/reboot', asyncHandler(async (req, res) => {
   const id = parseId(req.params.id);
   getLocalServerOr404(id);
-  if (ProvisionService.isInstalling(id)) throw new HttpError(409, 'Дождитесь окончания установки');
-  const result = await ProvisionService.reboot(id);
+  if (features.installing?.(id)) throw new HttpError(409, 'Дождитесь окончания установки');
+  const result = await rebootServer(id);
   if (!result.success) {
     throw new HttpError(502, `Не удалось перезагрузить ноду: ${result.error || 'неизвестная ошибка'}`);
   }

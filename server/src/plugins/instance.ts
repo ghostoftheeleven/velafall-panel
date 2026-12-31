@@ -50,6 +50,7 @@ export class PluginInstance {
   readonly nodeTeardowns: NodeTeardownHandler[] = [];
   readonly reservedPorts: ReservedPortsHandler[] = [];
   readonly uninstallBlockers: UninstallBlockerHandler[] = [];
+  readonly endpoints: Array<(serverId: number) => import('./sdk.js').ServiceEndpoint[]> = [];
   readonly agentServices: Array<(serverId: number) => string[]> = [];
   readonly nodeBadges: NodeBadgesHandler[] = [];
   readonly protocolProviders = new Map<string, ProtocolProvider>();

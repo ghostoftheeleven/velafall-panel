@@ -1,8 +1,10 @@
-import { CORE_TABS, type AppTab } from './navigation';
+import { CORE_TABS, settingsGroups, type AppTab, type SecurityGroup } from './navigation';
 import type { PluginSectionId } from './plugins/menu';
 
 export interface AppRouteState {
   activeTab: AppTab;
+  pluginServerId?: number;
+  securityGroup?: SecurityGroup;
   selectedServerId: number | null;
   activePluginId: string | null;
   activePluginSection: PluginSectionId | null;
@@ -85,8 +87,10 @@ export function parseHashRoute(hash: string): AppRouteState {
       };
     }
     if (validPluginId(second)) {
+      const pluginServerId = parseServerId(search.get('server') ?? undefined);
       return {
         ...DEFAULT_ROUTE,
+        ...(pluginServerId ? { pluginServerId } : {}),
         activeTab: 'plugin',
         activePluginId: second,
         activePluginSection: validPluginSection(third) ? third : null,
@@ -95,6 +99,10 @@ export function parseHashRoute(hash: string): AppRouteState {
     return { ...DEFAULT_ROUTE };
   }
 
+  if (first === 'security') {
+    const group = settingsGroups.find(([key]) => key === second)?.[0];
+    return { ...DEFAULT_ROUTE, activeTab: 'security', ...(group ? { securityGroup: group } : {}) };
+  }
   if (CORE_ROUTE_TABS.has(first as AppTab)) {
     return { ...DEFAULT_ROUTE, activeTab: first as AppTab };
   }
@@ -108,8 +116,11 @@ export function hashForRoute(state: AppRouteState): string {
   }
   if (state.activeTab === 'plugin' && validPluginId(state.activePluginId)) {
     const section = validPluginSection(state.activePluginSection) ? `/${encodeURIComponent(state.activePluginSection)}` : '';
-    return `#/plugins/${encodeURIComponent(state.activePluginId)}${section}`;
+    const machine = parseServerId(String(state.pluginServerId));
+    return '#/plugins/' + encodeURIComponent(state.activePluginId) + section + (machine ? '?server=' + machine : '');
   }
+  if (state.activeTab === 'security' && state.securityGroup && state.securityGroup !== 'protection' &&
+      settingsGroups.some(([id]) => id === state.securityGroup)) return '#/security/' + state.securityGroup;
   if (state.activeTab === 'plugins') {
     const focus = validPluginId(state.catalogFocusPluginId) ? `?focus=${encodeURIComponent(state.catalogFocusPluginId)}` : '';
     return `#/plugins${focus}`;

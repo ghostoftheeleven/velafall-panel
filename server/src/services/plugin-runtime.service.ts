@@ -1,3 +1,6 @@
+import type { ServiceEndpoint, LocalEndpoints } from '../plugins/sdk.js';
+import { activePlugins } from '../plugins/installed.js';
+import { features, requiresFullBuild } from '../features/index.js';
 import {
   getClientBundlePath, prepareBundles, pruneOtherVersions, readServerModule, removeBundles, restoreBundles, type SavedBundles,
 } from '../plugins/bundles.js';
@@ -14,7 +17,6 @@ import type { ServerRow } from '../db/types.js';
 import { HttpError } from '../utils/http.js';
 import { EventService } from './event.service.js';
 import { runPluginExclusive } from './provision-queue.js';
-import { extensionPorts } from '../extensions/vpn/compatibility.js';
 import type { SubscriptionFormatterFn, ProtocolProvider, PluginMenuItem, DashboardWidgetDefinition, DashboardWidgetSummary, PluginRuntimeAccess, PluginDeclaredServiceInfo, PluginHealthReport } from '../plugins/sdk.js';
 
 const loaded = new Map<string, PluginInstance>();
@@ -65,7 +67,7 @@ export function getUsedPortsForServer(server: ServerRow, excludePluginId?: strin
   const ports: UsedServerPort[] = [
     { port: server.ssh_port || 22, protocol: 'tcp', owner: 'SSH' },
   ];
-  ports.push(...extensionPorts(server));
+  ports.push(...(features.ports?.(server) ?? []));
   ports.push(...dockerPluginPorts(server, excludePluginId));
   for (const port of PluginRuntime.getReservedPorts(server, excludePluginId)) {
     ports.push(
@@ -101,6 +103,7 @@ export class PluginRuntime {
     access: PluginRuntimeAccess = {},
     saved?: SavedBundles,
   ): Promise<void> {
+    if (requiresFullBuild(pluginId)) throw new HttpError(409, 'Плагин требует полной сборки панели');
     const bundles = await prepareBundles(pluginId, version, runtime, saved);
     let staged: PluginInstance | null = null;
     try {
@@ -136,11 +139,14 @@ export class PluginRuntime {
   }
 
   private static async stagePlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec, access: PluginRuntimeAccess = {}): Promise<PluginInstance | null> {
+    if (requiresFullBuild(pluginId)) throw new HttpError(409, 'Плагин требует полной сборки панели');
     const mod = await readServerModule(pluginId, version, runtime);
     if (!mod) return null;
     const state = new PluginInstance(pluginId, version, () => this.stopping);
     try {
-      await registerPlugin(state, mod, access, server => new Set(getUsedPortsForServer(server, pluginId).map(item => item.port)));
+      await registerPlugin(state, mod, access,
+        server => new Set(getUsedPortsForServer(server, pluginId).map(item => item.port)),
+        serverId => this.localEndpoints(serverId, pluginId));
       return state;
     } catch (err) {
       await state.unload();
@@ -153,6 +159,45 @@ export class PluginRuntime {
     if (!existing) return;
     loaded.delete(pluginId);
     await existing.unload();
+  }
+
+  /** Only local TCP ports. Plugins cannot suggest an arbitrary upstream host, path or credentials. */
+  static localEndpoints(serverId: number, exclude: string): LocalEndpoints {
+    const providers = new Set<string>();
+    const services: LocalEndpoints['services'] = [];
+    if (!Number.isSafeInteger(serverId) || !db.prepare('SELECT 1 FROM servers WHERE id=? AND remote_panel_id IS NULL').get(serverId)) {
+      return { providers: [], services: [] };
+    }
+    const add = (pluginId: string, source: 'runtime' | 'docker', endpoint: ServiceEndpoint) => {
+      if (!endpoint || typeof endpoint.id !== 'string' || !/^[a-z0-9._-]{1,64}$/.test(endpoint.id) ||
+        typeof endpoint.name !== 'string' || !endpoint.name.trim() || !Number.isInteger(endpoint.port) ||
+        endpoint.port < 1 || endpoint.port > 65535) return;
+      services.push({ pluginId, source, id: endpoint.id, name: endpoint.name.trim().slice(0, 80),
+        port: endpoint.port, scheme: endpoint.scheme === 'https' ? 'https' : 'http' });
+    };
+    const installed = activePlugins();
+    const instances = db.prepare('SELECT plugin_id,published_port,status FROM server_plugin_instances WHERE server_id=?').all(serverId);
+    for (const row of instances) {
+      const id = String(row.plugin_id);
+      const record = installed.get(id);
+      if (id === exclude || record?.repo !== 'official' || record.manifest.kind !== 'docker-service') continue;
+      const ports = record.manifest.docker?.ports;
+      if (ports?.length !== 1 || ports[0].protocol === 'udp') continue;
+      providers.add(id);
+      if (row.status === 'error' && !row.published_port) continue;
+      add(id, 'docker', { id, name: record.manifest.name, port: Number(row.published_port ?? ports[0].host) });
+    }
+    for (const [id, plugin] of loaded) {
+      if (id === exclude || !plugin.endpoints.length) continue;
+      providers.add(id);
+      for (const resolve of plugin.endpoints) {
+        try {
+          const result = resolve(serverId);
+          if (Array.isArray(result)) for (const item of result.slice(0, 16)) add(id, 'runtime', item);
+        } catch { console.warn('[PLUGIN] Не удалось получить локальные порты', id); }
+      }
+    }
+    return { providers: [...providers], services };
   }
 
   /** Plugin SDK v6: сервисы, зарегистрированные загруженными runtime-плагинами */
@@ -263,11 +308,24 @@ export class PluginRuntime {
     return [...names];
   }
 
+  static forgetNode(serverId: number) {
+    for (const instance of loaded.values()) {
+      for (const [key, service] of instance.declaredServices) {
+        if (service.serverId === serverId) instance.declaredServices.delete(key);
+      }
+    }
+  }
+
   /** Короткие бейджи сервисов плагинов на конкретной ноде */
   static getNodeBadges(server: ServerRow): string[] {
-    const result: string[] = [];
-    const seen = new Set<string>();
+    return [...new Set(this.nodeLabels(server).map(item => item.name))].slice(0, 8);
+  }
+
+  // The registration, not the presentation text, identifies the owning plugin.
+  static nodeLabels(server: ServerRow) {
+    const result: { plugin_id: string; name: string }[] = [];
     for (const [pluginId, state] of loaded.entries()) {
+      const seen = new Set<string>();
       for (const handler of state.nodeBadges) {
         try {
           for (const badge of handler(server) ?? []) {
@@ -275,8 +333,8 @@ export class PluginRuntime {
             const clean = badge.trim().slice(0, 48);
             if (!clean || seen.has(clean)) continue;
             seen.add(clean);
-            result.push(clean);
-            if (result.length >= 8) return result;
+            result.push({ plugin_id: pluginId, name: clean });
+            if (seen.size >= 16) break;
           }
         } catch (err) {
           console.error(`[PLUGIN:${pluginId}] Ошибка получения бейджей ноды:`, err);
@@ -358,6 +416,7 @@ export class PluginRuntime {
     const ids = db.prepare('SELECT id FROM installed_plugins WHERE enabled = 1 ORDER BY rowid').all() as { id: string }[];
     const current = db.prepare('SELECT version, manifest_json FROM installed_plugins WHERE id = ? AND enabled = 1');
     for (const { id } of ids) {
+      if (requiresFullBuild(id)) continue;
       if (this.stopping) return;
       try {
         await runPluginExclusive(id, async () => {

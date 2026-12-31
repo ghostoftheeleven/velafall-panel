@@ -1,31 +1,24 @@
+import { features } from '../features/index.js';
 import { activePlugins, type ActivePlugin } from '../plugins/installed.js';
-import { windowsActions } from './sirena-windows.js';
 import { db, getSetting } from '../db/index.js';
-import { workers } from '../extensions/workers.js';
 import { HttpError } from '../utils/http.js';
 import { AgentJobs } from './agent-jobs.js';
 import { compareVersions } from './plugin-manifest.js';
 
-// The first server bundles that use the typed agent API. Older bundles still require SSH.
-const minimum = new Map([
-  ['rustdesk', '2.2.4'], ['adguard-home', '1.3.4'], ['stalwart-mail', '1.6.8'],
-  ['privatebin', '1.0.5'], ['librespeed', '1.0.5'], ['midnight-protocol', '2.5.7'],
-  ['caddy-manager', '1.3.9'], ['sirena', '1.9.4'],
-]);
-
-export const isServiceWorker = (id: string) => minimum.has(id);
+export const isServiceWorker = (id: string) => Object.hasOwn(features.profiles, id) &&
+  features.profiles[id].installer !== 'protocol';
 
 export function workerManifest(plugin?: ActivePlugin) {
-  if (plugin?.repo === 'official' && Object.hasOwn(workers, plugin.manifest.id)) return plugin.manifest;
+  if (plugin?.repo === 'official' && Object.hasOwn(features.workers, plugin.manifest.id)) return plugin.manifest;
 }
 
 export function serviceInfo(plugin?: ActivePlugin) {
   const manifest = workerManifest(plugin);
   if (!manifest) return;
   const { id, version, kind, permissions } = manifest;
-  const min = minimum.get(id);
+  const min = features.profiles[id]?.minimum;
   if (!min || compareVersions(version, min) < 0) return;
-  const docker = id === 'privatebin' || id === 'librespeed';
+  const docker = features.profiles[id].installer === 'docker';
   if (kind !== (docker ? 'docker-service' : 'runtime') ||
       (!docker && (!Array.isArray(permissions) || !permissions.includes('ssh')))) return;
   return { name: String(manifest.name || id), version, protocol: undefined };
@@ -62,7 +55,7 @@ export function assignServiceWorker(hostId: number, serverId: number, pluginId: 
 // Never take the worker id from a runtime request. Pin it to the registered module.
 export function serviceAgent(pluginId: string, version?: string) {
   return {
-    ...windowsActions(pluginId, version),
+    ...features.sensor?.sdk(pluginId, version),
     enabled: (server: NodeRef) => !!binding(server.id, pluginId),
     panelUrl: (_server: NodeRef) => {
       const url = URL.parse(getSetting('public_url') || '');
@@ -89,7 +82,7 @@ export function serviceAgent(pluginId: string, version?: string) {
           WHERE b.server_id=? AND b.plugin_id=? AND b.host_id=? AND s.remote_panel_id IS NULL
           AND h.kind='agent' AND h.revoked_at IS NULL`).get(server.id, pluginId, hostId);
       if (!authorized()) throw new HttpError(409, 'Подтвердите привязку исполнителя к агенту');
-      const result = await AgentJobs.task(hostId, server.id, pluginId, operation, payload, authorized, workers[pluginId].sha256);
+      const result = await AgentJobs.task(hostId, server.id, pluginId, operation, payload, authorized, features.workers[pluginId].sha256);
       if (result.code === 125) throw new HttpError(409, AgentJobs.automatic(hostId)
         ? 'Агент не смог проверить исполнитель. Проверьте доступ к официальному каталогу и версию панели.'
         : 'Обновите агент один раз в разделе «Плагины и задания»');

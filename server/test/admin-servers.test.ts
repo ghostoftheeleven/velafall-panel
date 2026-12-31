@@ -37,7 +37,7 @@ afterEach(() => {
 
 let counter = 0;
 const uniqueHost = () => `node-${++counter}.example.com`;
-const newServer = (extra: Record<string, unknown> = {}) => ({ name: 'S', host: uniqueHost(), ssh_password: 'super-secret-ssh-password', ...extra });
+const newServer = (extra: Record<string, unknown> = {}) => ({ protocol: 'awg', name: 'S', host: uniqueHost(), ssh_password: 'super-secret-ssh-password', ...extra });
 
 const SECRET_FIELDS = ['ssh_password', 'ssh_key', 'server_private_key', 'preshared_key'];
 
@@ -48,6 +48,24 @@ function expectNoSecrets(value: unknown, plaintexts: string[] = []) {
 }
 
 describe('создание сервера: проверка входных данных', () => {
+  it('чистый SSH-сервер получает профиль и ключи только после явного выбора протокола', async () => {
+    const input = { name: 'Хост', host: 'plain.example.org', ssh_password: 'password-for-test' };
+    const { status, body } = await admin.api('/api/servers', 'POST', input);
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ protocol: null, has_ssh_password: true, status: 'uninstalled' });
+    expectNoSecrets(body, [input.ssh_password]);
+    expect(body).not.toHaveProperty('awg_version');
+    expect(getServer(body.id)).toMatchObject({ protocol: '', server_private_key: null, preshared_key: null, awg_port: 0, subnet: '' });
+    expect((await admin.api('/api/servers', 'POST', input)).status).toBe(409);
+    const url = '/api/servers/' + body.id;
+    expect((await admin.api(url, 'PUT', { name: 'Хост 2' })).body.protocol).toBeNull();
+    expect((await admin.api(url, 'PUT', { protocol: 'missing' })).status).toBe(409);
+    const selected = await admin.api(url, 'PUT', { protocol: 'awg' });
+    expect(selected.body).toMatchObject({ id: body.id, protocol: 'awg', awg_version: 3, awg_port: 51820 });
+    expectNoSecrets(selected.body);
+    expect(getServer(body.id).server_private_key).toBeTruthy();
+  });
+
   it.each([
     ['без имени', { name: undefined }],
     ['пустое имя', { name: '  ' }],
@@ -77,7 +95,7 @@ describe('создание сервера: проверка входных да�
 
   it('принимает домен, IPv4, IPv6 и ключ SSH; секреты не возвращаются', async () => {
     const key = '-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----';
-    const byKey = await admin.api('/api/servers', 'POST', { name: 'Key', host: '203.0.113.50', ssh_key: key, ssh_user: 'deploy' });
+    const byKey = await admin.api('/api/servers', 'POST', { name: 'Key', protocol: 'awg', host: '203.0.113.50', ssh_key: key, ssh_user: 'deploy' });
     const v6 = await admin.api('/api/servers', 'POST', newServer({ host: '2001:db8::10' }));
     expect([byKey.status, v6.status]).toEqual([201, 201]);
     expect(byKey.body).toMatchObject({ status: 'uninstalled', has_ssh_key: true, has_ssh_password: false, ssh_user: 'deploy', awg_version: 3, latest_awg_version: 3 });

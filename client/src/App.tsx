@@ -1,14 +1,11 @@
-import { bridgeProvider } from './extensions/vpn/providers';
+import { profile } from '#profile/index';
 import type { SecurityGroup } from './components/SecurityView';
 import { navigationFor } from './uiPreferences';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Navbar, type AppTab } from './components/Navbar';
 import { AddServerModal } from './components/AddServerModal';
 import { InviteAgent } from './components/HostMonitor';
-import { InstallLogsModal } from './components/InstallLogsModal';
-import { ProtocolParams } from './extensions/vpn/ProtocolParams';
-import { AddSubscriberModal } from './components/AddSubscriberModal';
-import { SubscriptionModal } from './components/SubscriptionModal';
+import { InstallLogsModal, ProtocolParams, AddSubscriberModal, SubscriptionModal } from '#profile/views';
 import { AccountModal } from './components/AccountModal';
 import { LoginView } from './components/LoginView';
 import { CommandPalette } from './components/CommandPalette';
@@ -134,7 +131,8 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
     window.addEventListener('auth_unauthorized', onLogout);
     return () => window.removeEventListener('auth_unauthorized', onLogout);
   }, [onLogout]);
-  const [securityGroup, setSecurityGroup] = useState<SecurityGroup>('protection');
+  const [securityGroup, setSecurityGroup] = useState<SecurityGroup>(initialRoute.securityGroup ?? 'protection');
+  const [pluginServerId, setPluginServerId] = useState(initialRoute.pluginServerId);
   const [requestedTab, setActiveTab] = useState<AppTab>(initialRoute.activeTab);
   const [activePluginId, setActivePluginId] = useState<string | null>(initialRoute.activePluginId);
   const [activePluginSection, setActivePluginSection] = useState<PluginSectionId | null>(initialRoute.activePluginSection);
@@ -143,6 +141,7 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
 
   // Modals state
   const [adding, setAdding] = useState<'agent' | 'ssh' | null>(null);
+  const [mapVisible, setMapVisible] = useState(false);
   const [inventoryRevision, setInventoryRevision] = useState(0);
   const addServer = () => setAdding('agent');
   const [installModalServer, setInstallModalServer] = useState<Server | null>(null);
@@ -177,11 +176,17 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
     live,
     loadData,
     refresh,
-  } = usePanelData({ user, initialSelectedServerId: initialRoute.selectedServerId });
+  } = usePanelData({
+    user, initialSelectedServerId: initialRoute.selectedServerId,
+    withNetwork: (requestedTab === 'servers' && mapVisible) ||
+      (requestedTab === 'plugin' && !!profile.extensionFor?.(activePluginId ?? undefined)) ||
+      isAddSubscriberOpen || !!subscriptionModalSubId,
+  });
 
   const { catalog: catalogPlugins, installed_ids: installedPlugins } = plugins;
   const activeTab = useHashRoute({
     activeTab: requestedTab,
+    securityGroup, pluginServerId,
     selectedServerId,
     activePluginId,
     activePluginSection,
@@ -195,7 +200,7 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
       const plugin = catalogPlugins.find(p => p.id === pluginId);
       return !plugin || defaultPluginSection(plugin, true) !== null;
     },
-    setActiveTab,
+    setActiveTab, setPluginServerId, setSecurityGroup,
     setSelectedServerId,
     setActivePluginId,
     setActivePluginSection,
@@ -209,6 +214,7 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
   const subscriptionModalSub = subscribers.find((s) => s.id === subscriptionModalSubId) || null;
   const installedCatalogPlugins = catalogPlugins.filter((p) =>
     installedPlugins.includes(p.id) && (!isGuest || defaultPluginSection(p, true) !== null));
+  const hasNetwork = installedCatalogPlugins.some(plugin => !!profile.extensionFor?.(plugin.id));
   const activePlugin = activePluginId && (!isOperator || activePluginId === 'sirena')
     ? installedCatalogPlugins.find((p) => p.id === activePluginId) ?? null
     : null;
@@ -229,6 +235,7 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
     if (isOperator && pluginId !== 'sirena') return;
     const target = installedCatalogPlugins.find((p) => p.id === pluginId);
     if (isGuest && !target) return;
+    if (pluginId !== activePluginId) setPluginServerId(undefined);
     setActivePluginId(pluginId);
     setActivePluginSection(section ?? (target ? defaultPluginSection(target, isGuest, isOperator) : null));
     setActiveTab('plugin');
@@ -366,6 +373,7 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
             <PluginWorkspaceView
               key={activePlugin.id}
               plugin={activePlugin}
+              focusServerId={pluginServerId}
               role={user.role}
               activeSection={activePluginSection ?? defaultPluginSection(activePlugin, isGuest, isOperator) ?? 'instances'}
               readOnly={isGuest}
@@ -415,7 +423,7 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
             </div>
           )
         ) : activeTab === 'operations' ? (
-          isGuest || isOperator ? null : <OperationsView servers={servers} />
+          isGuest || isOperator ? null : <OperationsView servers={servers} withNetwork={hasNetwork} />
         ) : activeTab === 'events' ? (
           <EventsView />
         ) : activeTab === 'uptime' ? (
@@ -444,7 +452,7 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
           </section>
         ) : (
           /* Карта сети с инспектором (или список) */
-          <ServersView
+          <ServersView plugins={installedCatalogPlugins} onMapVisible={setMapVisible}
             key={`${identity}:${inventoryRevision}`}
             inventoryEnabled={user.role === 'admin'}
             showList={inventoryRevision > 0}
@@ -461,7 +469,8 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
             onEditServer={(s) => setEditingServer(s)}
             onServerChanged={loadData}
             onOpenBridges={() => {
-              const { id } = bridgeProvider(installedPlugins);
+              const id = profile.bridgeProvider?.(installedPlugins)?.id;
+              if (!id) return;
               if (installedPlugins.includes(id)) {
                 openPlugin(id, 'bridges');
               } else {
@@ -506,34 +515,34 @@ function SessionPanel({ user, onLogout, onUsernameChanged }: SessionPanelProps) 
         onServerUpdated={handleServerUpdated}
       />
 
-      <InstallLogsModal
+      {InstallLogsModal && <InstallLogsModal
         isOpen={!!installModalServer}
         server={installModalServer}
         onClose={() => setInstallModalServer(null)}
         onFinished={loadData}
-      />
+      />}
 
-      <ProtocolParams
+      {ProtocolParams && <ProtocolParams
         server={paramsModalServer}
         onClose={() => setParamsModalServer(null)}
         onUpdated={handleServerUpdated}
-      />
+      />}
 
-      <AddSubscriberModal
+      {AddSubscriberModal && <AddSubscriberModal
         isOpen={isAddSubscriberOpen}
         servers={servers}
         editingSubscriber={editingSubscriber}
         onClose={() => setIsAddSubscriberOpen(false)}
         onSaved={() => loadData()}
-      />
+      />}
 
-      <SubscriptionModal
+      {SubscriptionModal && <SubscriptionModal
         isOpen={!!subscriptionModalSub}
         subscriber={subscriptionModalSub}
         publicUrl={subscriptionBase}
         onClose={() => setSubscriptionModalSubId(null)}
         onTokenReset={updateSubscriber}
-      />
+      />}
 
       <AccountModal
         isOpen={isAccountOpen}

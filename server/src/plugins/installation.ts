@@ -1,4 +1,4 @@
-import { assertExtensionRemovable } from '../extensions/vpn/compatibility.js';
+import { features, requiresFullBuild } from '../features/index.js';
 import { db, transaction } from '../db/index.js';
 import type { PluginManifest } from './official-catalog.js';
 import { HttpError } from '../utils/http.js';
@@ -88,6 +88,7 @@ function assertNoInstalledDependents(pluginId: string): void {
 
 export async function installPlugin(id: string): Promise<CatalogPluginItem> {
   return runPluginExclusive(id, async () => {
+    if (requiresFullBuild(id)) throw new HttpError(409, 'Плагин требует полной сборки панели');
     const { manifest, repo, installed } = getCatalogEntry(id);
     const now = new Date().toISOString();
     assertDependenciesSatisfied(manifest);
@@ -151,7 +152,7 @@ export async function uninstallPlugin(id: string): Promise<void> {
     // а дополнительные блокирующие ноды runtime-плагины сообщают через PluginRuntime.registerUninstallBlocker.
     const namesOf = (rows: { name: string }[]) => rows.map((r) => `«${r.name}»`).join(', ');
     const installed = parseStoredManifest(inst.manifest_json);
-    assertExtensionRemovable(id, namesOf);
+    features.beforeUninstall?.(id, namesOf);
 
     // Если объявленный server_url runtime-модуль не загрузился, его хуки недоступны и панель не может
     // узнать, какие ноды он обслуживает. Удаление в таком состоянии запрещено (fail-closed), иначе сервисы

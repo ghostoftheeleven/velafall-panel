@@ -1,8 +1,8 @@
-import type { NodeProtocol, ProtocolFields, ProtocolUpdate, BridgeDestination } from '../extensions/vpn/types';
+import type { NodeProtocol, ProtocolFields, ProtocolUpdate, BridgeDestination } from '#profile/index';
 import type { ServerMetricsPoint } from './metrics';
 import type { NodeImageState, ProbeResult, ServerIndicator, ServerMonitorStatus, ServerStatus } from './nodes';
 
-export type * from '../extensions/vpn/types';
+export type * from '#profile/index';
 export type * from './backups';
 export type * from './ingress';
 export type * from './metrics';
@@ -15,6 +15,7 @@ export type * from './uptime';
 // Расширения VPN импортируют Server и ServerStatus из этого модуля.
 // Зависимые от протокола контракты оставляем здесь, чтобы остальные типы не зависели от расширений.
 export interface Server extends ProtocolFields {
+  profile_unavailable?: boolean;
   country?: string | null;
   id: number;
   name: string;

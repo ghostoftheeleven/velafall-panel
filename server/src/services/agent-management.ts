@@ -1,3 +1,4 @@
+import { features } from '../features/index.js';
 import { activePlugins } from '../plugins/installed.js';
 import { db } from '../db/index.js';
 import type { ServerRow } from '../db/types.js';
@@ -22,13 +23,14 @@ interface AgentService {
 }
 
 function dockerTargets(hostId: number, serverId?: number) {
+  const dockerIds = Object.keys(features.profiles).filter(id => features.profiles[id].installer === 'docker');
   const rows = db.prepare(`
     SELECT spi.server_id, spi.plugin_id, spi.container_name
     FROM server_plugin_instances spi
     JOIN servers s ON s.id = spi.server_id
     WHERE s.host_id = ? AND s.remote_panel_id IS NULL AND (? IS NULL OR s.id = ?)
-      AND NOT (spi.plugin_id IN ('privatebin', 'librespeed') AND spi.status = 'error' AND spi.published_port IS NULL)
-  `).all(hostId, serverId ?? null, serverId ?? null);
+      AND NOT (spi.plugin_id IN (SELECT value FROM json_each(?)) AND spi.status = 'error' AND spi.published_port IS NULL)
+  `).all(hostId, serverId ?? null, serverId ?? null, JSON.stringify(dockerIds));
   // В БД один экземпляр на пару (server_id, plugin_id). Карта живёт только до конца чтения инвентаря.
   return new Map(rows.map(row => [`${row.server_id}:${row.plugin_id}`, row.container_name]));
 }

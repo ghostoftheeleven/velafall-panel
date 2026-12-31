@@ -12,7 +12,7 @@ const grants = {
   scheduler: ['scheduleInterval'],
   lifecycle: [
     'getUsedPorts', 'registerNodeTeardown', 'registerReservedPorts',
-    'registerUninstallBlocker', 'registerAgentServices', 'registerNodeBadges',
+    'registerUninstallBlocker', 'registerAgentServices', 'registerNodeBadges', 'registerLocalEndpoints', 'getLocalEndpoints',
   ],
   tls: ['tls'],
   secrets: ['encryptSecret', 'decryptSecret'],
@@ -35,7 +35,7 @@ export function restrictContext(ctx: PluginServerContext, access: PluginRuntimeA
   if (sdk < 6) remove(ctx, ['storage', 'migrations', 'services', 'health', 'tasks']);
   // В SDK 1–4 ещё нет ни разрешений, ни виджетов.
   if (sdk < 5) {
-    remove(ctx, ['registerDashboardWidget']);
+    remove(ctx, ['registerDashboardWidget', 'registerLocalEndpoints', 'getLocalEndpoints']);
     return;
   }
   const allowed = new Set(Array.isArray(access.permissions) ? access.permissions : []);

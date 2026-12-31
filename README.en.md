@@ -62,3 +62,7 @@ Report vulnerabilities privately through a [GitHub Security Advisory](https://gi
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Standalone core
+
+Run `npm run build:core` followed by `npm run check:core` in a clean checkout to build and exercise the core without the optional extension archive. Production installers still use the full distribution. Use a separate data directory for the core. See [build profiles and the Obsidian map](docs/core.md).

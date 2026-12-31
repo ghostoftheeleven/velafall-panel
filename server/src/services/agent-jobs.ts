@@ -52,6 +52,8 @@ type Peer = {
   awaitingPong?: boolean;
   waitingFor?: number | string;
   plugins: string[];
+  workerPins?: Map<string,string>;
+  automatic: boolean;
   current?: { job: AgentJob; finish: (result: Result, output?: TaskResult) => void };
 };
 
@@ -261,6 +263,16 @@ function accept(ws: WebSocket) {
         const plugins = msg.pluginTasks ?? [];
         if (!Array.isArray(plugins) || plugins.length > 32 || plugins.some(id =>
           typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id))) return ws.terminate();
+        // Optional capability snapshot. Old agents still validate the digest at execution.
+        let workerPins: Map<string, string> | undefined;
+        if (msg.workerPins !== undefined) {
+          if (!msg.managed || !msg.workerPins || typeof msg.workerPins !== 'object' || Array.isArray(msg.workerPins)) return ws.terminate();
+          workerPins = new Map();
+          for (const [id, pin] of Object.entries(msg.workerPins)) {
+            if (!plugins.includes(id) || typeof pin !== 'string' || !/^[a-f0-9]{64}$/.test(pin)) return ws.terminate();
+            workerPins.set(id, pin);
+          }
+        }
         const reported = msg.managed ? (msg.services ?? []) : [];
         if (!Array.isArray(reported) || reported.length > 48 || reported.some(entry =>
           typeof entry?.pluginId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(entry.pluginId) ||
@@ -278,7 +290,7 @@ function accept(ws: WebSocket) {
             .run(Number(msg.managed), JSON.stringify(approved), Number(msg.managed && msg.autoPlugins === true), hostId);
           if (!msg.managed) cancelQueued(hostId);
         });
-        peer = { ws, hostId, hash, plugins, managed: msg.managed, lastPong: Date.now() };
+        peer = { ws, hostId, hash, plugins, workerPins, automatic: msg.autoPlugins === true, managed: msg.managed, lastPong: Date.now() };
         peers.set(hostId, peer);
         ws.send(JSON.stringify({ type: 'ready', hostId }));
         ws.ping('live');
@@ -345,10 +357,21 @@ export class AgentJobs {
     return !!peer && peer.managed && authenticated(peer) && peer.plugins.includes(pluginId);
   }
 
+  static workerStatus(hostId: number, id: string, expected: string) {
+    if (!this.supports(hostId, id)) return this.connected(hostId) ? 'not_allowed' : 'offline';
+    const peer = peers.get(hostId);
+    if (!peer?.workerPins) return 'unverified';
+    if (peer.workerPins.get(id) === expected) return 'ready';
+    return peer.automatic ? 'download' : 'outdated';
+  }
+
   static async task(hostId: number, serverId: number, pluginId: string, operation: string,
     payload: Record<string, unknown>, authorized: () => boolean, workerSha256?: string): Promise<TaskResult> {
     const peer = peers.get(hostId);
     if (!peer || !this.supports(hostId, pluginId) || !authorized()) throw new HttpError(409, 'Нет связи с исполнителем плагина на ноде');
+    if (workerSha256 && this.workerStatus(hostId, pluginId, workerSha256) === 'outdated') {
+      throw new HttpError(409, 'Обновите локальный исполнитель в разделе «Плагины и задания»');
+    }
     if (!taskActions.includes(operation as TaskAction)) throw new HttpError(400, 'Неизвестная операция плагина');
     if (MigrationService.isBackgroundPaused()) throw new HttpError(423, 'Панель переносится');
     const now = Date.now();

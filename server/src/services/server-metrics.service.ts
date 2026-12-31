@@ -159,7 +159,7 @@ export class ServerMetricsService {
   /**
    * Записывает снимок метрик в БД и проверяет пороги уведомлений.
    */
-  static record(serverId: number, serverName: string, snapshot: Omit<ServerMetricsPoint, 'recorded_at'>, nowMs = Date.now(), recordedAt?: string): void {
+  static record(serverId: number, serverName: string, snapshot: Omit<ServerMetricsPoint, 'recorded_at'>, nowMs = Date.now(), recordedAt?: string, notify = true): void {
     const epochSec = epochSecondsFor(recordedAt);
     transaction(() => {
       db.prepare(`
@@ -226,7 +226,7 @@ export class ServerMetricsService {
       this.prune();
     }
 
-    this.evaluateAlerts(serverId, serverName, snapshot, nowMs);
+    if (notify) this.evaluateAlerts(serverId, serverName, snapshot, nowMs);
   }
 
   /**
@@ -375,6 +375,7 @@ export class ServerMetricsService {
     serverName: string,
     snapshot: Omit<ServerMetricsPoint, 'recorded_at'>,
     nowMs = Date.now(),
+    hostLimits?: Record<ResourceKey, number>,
   ): void {
     const checks: Array<{
       key: ResourceKey;
@@ -414,22 +415,24 @@ export class ServerMetricsService {
 
     for (const check of checks) {
       if (check.percent === null) continue;
-      const mapKey = `${serverId}:${check.key}`;
+      const threshold = hostLimits?.[check.key] ?? HIGH_THRESHOLD;
+      const entity = { kind: hostLimits ? 'host' : 'server', id: serverId };
+      const mapKey = entity.kind + ':' + serverId + ':' + check.key;
       const state = this.alerts.get(mapKey) ?? { active: false, streak: 0, lastAlertAt: 0 };
 
-      if (check.percent >= HIGH_THRESHOLD) {
+      if (check.percent >= threshold) {
         state.streak++;
         const dueRemind = state.active && nowMs - state.lastAlertAt >= REMIND_AFTER_MS;
         if ((!state.active && state.streak >= check.minStreak) || dueRemind) {
           state.active = true;
           state.lastAlertAt = nowMs;
-          EventService.log('warning', `server.resource.${check.key}`, check.highMessage(), { kind: 'server', id: serverId });
+          EventService.log('warning', `server.resource.${check.key}`, check.highMessage(), entity);
         }
-      } else if (check.percent < RECOVER_THRESHOLD) {
+      } else if (check.percent < (hostLimits ? Math.max(1, threshold - 10) : RECOVER_THRESHOLD)) {
         if (state.active) {
           state.active = false;
           state.lastAlertAt = 0;
-          EventService.log('info', `server.resource.${check.key}.ok`, check.okMessage(), { kind: 'server', id: serverId });
+          EventService.log('info', `server.resource.${check.key}.ok`, check.okMessage(), entity);
         }
         state.streak = 0;
       } else {

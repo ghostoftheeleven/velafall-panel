@@ -67,6 +67,11 @@ export function normalizeDeclaredService(raw: unknown): PluginRuntimeServiceDefi
     status: service.status as PluginRuntimeServiceDefinition['status'],
     version,
     detail,
+    ...(typeof service.observedAt === 'string' && Number.isFinite(Date.parse(service.observedAt)) &&
+      Date.parse(service.observedAt) <= Date.now() + 60_000
+      ? { observedAt: new Date(service.observedAt).toISOString() } : {}),
+    ...(Number.isInteger(service.staleAfterSeconds) && Number(service.staleAfterSeconds) >= 1 &&
+      Number(service.staleAfterSeconds) <= 86400 ? { staleAfterSeconds: Number(service.staleAfterSeconds) } : {}),
   };
 }
 

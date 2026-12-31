@@ -1,4 +1,4 @@
-import { protocolUpdate } from '../extensions/vpn/providers';
+import { profile } from '#profile/index';
 import React from 'react';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import type { Bridge, Server } from '../types';
@@ -7,6 +7,7 @@ import type { Selection } from '../topology/model';
 import { serverIndicator, serverReachable } from '../serverHealth';
 
 interface NetworkOverviewProps {
+  network?: boolean;
   servers: Server[];
   bridges: Bridge[];
   onSelect: (selection: Selection) => void;
@@ -35,7 +36,7 @@ function collectAttention(servers: Server[], bridges: Bridge[]): Attention[] {
     if (s.status !== 'uninstalled' && (s.needs_apply || s.needs_sync)) {
       items.push({ key: `sync-${s.id}`, level: 'warn', text: `${s.name}: изменения ещё не доставлены на ноду`, target });
     }
-    const update = protocolUpdate(s);
+    const update = s.protocol && profile.protocolUpdate?.(s);
     if (update) {
       items.push({ key: `old-${s.id}`, level: 'info', text: `${s.name}: доступен ${update.label}`, target });
     }
@@ -53,7 +54,7 @@ function collectAttention(servers: Server[], bridges: Bridge[]): Attention[] {
   return items;
 }
 
-export const NetworkOverview: React.FC<NetworkOverviewProps> = ({ servers, bridges, onSelect, showMapHint = true }) => {
+export const NetworkOverview: React.FC<NetworkOverviewProps> = ({ servers, bridges, onSelect, network = true, showMapHint = true }) => {
   const online = servers.filter(serverReachable).length;
   const peers = servers.reduce((acc, s) => acc + (s.active_client_count || 0), 0);
   const total = servers.reduce((acc, s) => acc + (s.client_count || 0), 0);
@@ -71,7 +72,7 @@ export const NetworkOverview: React.FC<NetworkOverviewProps> = ({ servers, bridg
         </p>
       </div>
 
-      <dl className="grid grid-cols-3 gap-2 text-xs">
+      {network && <dl className="grid grid-cols-3 gap-2 text-xs">
         {[
           ['Ноды', `${online}/${servers.length}`],
           ['Пиры онлайн', `${peers}/${total}`],
@@ -82,7 +83,7 @@ export const NetworkOverview: React.FC<NetworkOverviewProps> = ({ servers, bridg
             <dd className="font-mono font-semibold text-base text-ink">{value}</dd>
           </div>
         ))}
-      </dl>
+      </dl>}
 
       {attention.length === 0 ? (
         <div className="flex items-center gap-2 text-sm text-ok bg-ok-soft rounded-lg px-3 py-2.5">

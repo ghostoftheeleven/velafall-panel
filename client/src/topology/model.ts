@@ -1,4 +1,4 @@
-import { protocolUpdate } from '../extensions/vpn/providers';
+import { profile } from '#profile/index';
 import type { Bridge, BridgeLink, ProbeResult, Server, Subscriber } from '../types';
 import { serverIndicator, serverReachable } from '../serverHealth';
 
@@ -185,7 +185,7 @@ export function buildTopology(servers: Server[], bridges: Bridge[], subscribers:
       flags: {
         partner: s.remote_panel_id !== null,
         sync: s.needs_sync || s.needs_apply,
-        outdated: !!protocolUpdate(s),
+        outdated: s.protocol !== null && !!profile.protocolUpdate?.(s),
       },
     });
     const health = serverHealth(s);
