@@ -69,7 +69,7 @@ describe('домен панели с Cloudflare', () => {
   it('создаёт только проксируемую A-запись панели, сохраняет токен зашифрованным и не меняет VPN-клиентов', async () => {
     const id = insertServer({ host: ip }); insertClient(id, { external: 1 });
     const before = db.prepare('SELECT * FROM clients').all();
-    const server = db.prepare('SELECT * FROM servers').all();
+    const server = db.prepare('SELECT * FROM server_records').all();
     const cf = cloudflare();
     const r = await admin.api('/api/security/cloudflare', 'POST', input());
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -83,7 +83,7 @@ describe('домен панели с Cloudflare', () => {
     expect((await admin.api('/api/security/ssl')).body.cfTokenSaved).toBe(true);
     expect(getSetting('public_url')).toBe(`https://${domain}`);
     expect(db.prepare('SELECT * FROM clients').all()).toEqual(before);
-    expect(db.prepare('SELECT * FROM servers').all()).toEqual(server);
+    expect(db.prepare('SELECT * FROM server_records').all()).toEqual(server);
   });
 
   it('использует сохранённый токен, существующий сертификат и непустой HTTPS-порт без повторного выпуска', async () => {

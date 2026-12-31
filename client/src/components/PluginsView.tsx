@@ -190,7 +190,9 @@ export function PluginsView({
                       <span className="text-faint truncate">
                         {p.repo_builtin ? 'Официальный' : p.repo_name}
                       </span>
-                      {p.update_available ? (
+                      {p.module_unavailable ? (
+                        <span className="text-warn font-medium">Ошибка загрузки</span>
+                      ) : p.update_available ? (
                         <span className="px-2 py-0.5 rounded-full bg-warn-soft text-warn font-medium shrink-0">
                           Обновление
                         </span>

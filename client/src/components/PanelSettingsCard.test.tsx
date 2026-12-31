@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ClientSettings } from '../extensions/vpn/ClientSettings';
 import { PanelSettingsCard } from './PanelSettingsCard';
 import { api } from '../api';
 import type { PanelSettings } from '../types';
@@ -25,10 +26,10 @@ beforeEach(() => {
 
 describe('PanelSettingsCard', () => {
   it('отправляет только изменённый MTU и не затирает внешне изменённый public_url', async () => {
-    render(<PanelSettingsCard />);
+    render(<ClientSettings />);
 
     fireEvent.change(await screen.findByLabelText('MTU клиентов'), { target: { value: '1400' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить настройки' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить параметры клиентов' }));
 
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.updateSettings).mock.calls[0][0]).toEqual({ client_mtu: 1400 });
@@ -37,7 +38,10 @@ describe('PanelSettingsCard', () => {
   it('по-прежнему отправляет публичный адрес, если его изменили в форме', async () => {
     render(<PanelSettingsCard />);
 
-    fireEvent.change(await screen.findByLabelText(/Публичный адрес панели/), {
+    await screen.findByLabelText(/Публичный адрес панели/);
+    expect(screen.queryByLabelText('MTU клиентов')).toBeNull();
+    expect(screen.queryByLabelText('DNS для клиентов')).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Публичный адрес панели/), {
       target: { value: 'https://new-panel.example.com' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить настройки' }));

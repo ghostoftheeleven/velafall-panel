@@ -90,32 +90,25 @@ describe.skipIf(!isDockerRunning)('Real Docker VPS Node E2E Integration Suite', 
     const randomParams = AwgService.generateRandomParams();
     const paramCols = paramsToColumns(randomParams);
 
-    const serverRes = db.prepare(`
-      INSERT INTO servers (
-        name, host, ssh_port, ssh_user, ssh_password,
-        awg_port, subnet, status,
-        ${Object.keys(paramCols).join(', ')}
-      ) VALUES (
-        'Node 1 (Docker)', '127.0.0.1', 2222, 'root', ?,
-        51820, '10.8.0.0/24', 'offline',
-        ${Object.keys(paramCols).map(() => '?').join(', ')}
-      )
-    `).run(encryptSecret('rootpass123'), ...(Object.values(paramCols) as any[]));
-
-    serverId = Number(serverRes.lastInsertRowid);
+    const machine = db.prepare(`INSERT INTO servers (name, host, ssh_port, ssh_user, ssh_password)
+      VALUES ('Node 1 (Docker)', '127.0.0.1', 2222, 'root', ?)`).run(encryptSecret('rootpass123'));
+    serverId = Number(machine.lastInsertRowid);
+    db.prepare(`INSERT INTO vpn_profiles (server_id, awg_port, subnet, status, ${Object.keys(paramCols).join(', ')})
+      VALUES (?, 51820, '10.8.0.0/24', 'offline', ${Object.keys(paramCols).map(() => '?').join(', ')})`)
+      .run(serverId, ...(Object.values(paramCols) as any[]));
     expect(serverId).toBeGreaterThan(0);
 
     const installRes = await ProvisionService.installServer(serverId);
     expect(installRes.success).toBe(true);
 
-    const row = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as any;
+    const row = db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as any;
     expect(row.status).toBe('online');
     expect(row.iface).toBe('awg0');
     expect(row.container_name).toBe('amnezia-awg');
   }, 120000);
 
   it('detects running AmneziaWG container via detectContainers', async () => {
-    const serverRow = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as any;
+    const serverRow = db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as any;
     const containers = await ProvisionService.detectContainers(serverRow);
     expect(containers.length).toBeGreaterThanOrEqual(1);
 
@@ -138,7 +131,7 @@ describe.skipIf(!isDockerRunning)('Real Docker VPS Node E2E Integration Suite', 
     const syncRes = await ProvisionService.syncPeers(serverId);
     expect(syncRes.success).toBe(true);
 
-    const serverRow = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as any;
+    const serverRow = db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as any;
     const creds = ProvisionService.getCredentials(serverRow);
     const showRes = await SshService.executeCommand(creds, 'docker exec amnezia-awg awg show awg0');
 
@@ -148,17 +141,17 @@ describe.skipIf(!isDockerRunning)('Real Docker VPS Node E2E Integration Suite', 
 
   it('polls live stats via fetchServerStats and processes interface dump', async () => {
     await ProvisionService.fetchServerStats(serverId);
-    const serverRow = db.prepare('SELECT status, last_seen FROM servers WHERE id = ?').get(serverId) as any;
+    const serverRow = db.prepare('SELECT status, last_seen FROM server_records WHERE id = ?').get(serverId) as any;
     expect(serverRow.status).toBe('online');
     expect(serverRow.last_seen).toBeTruthy();
   }, 30000);
 
   it('applies updated obfuscation params and restarts container via requestApply', async () => {
-    db.prepare('UPDATE servers SET s1 = 68, needs_apply = 1 WHERE id = ?').run(serverId);
+    db.prepare('UPDATE vpn_nodes SET s1 = 68, needs_apply = 1 WHERE id = ?').run(serverId);
     const applyRes = await ProvisionService.requestApply(serverId);
     expect(applyRes.success).toBe(true);
 
-    const serverRow = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as any;
+    const serverRow = db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as any;
     const creds = ProvisionService.getCredentials(serverRow);
     const confCheck = await SshService.executeCommand(creds, 'docker exec amnezia-awg cat /opt/amnezia/awg/awg0.conf');
     expect(confCheck.stdout).toContain('S1 = 68');
@@ -175,7 +168,7 @@ describe.skipIf(!isDockerRunning)('Real Docker VPS Node E2E Integration Suite', 
     db.prepare('UPDATE clients SET enabled = 0 WHERE id = ?').run(clientId);
     await ProvisionService.syncPeers(serverId);
 
-    const serverRow = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as any;
+    const serverRow = db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as any;
     const creds = ProvisionService.getCredentials(serverRow);
     const showRes = await SshService.executeCommand(creds, 'docker exec amnezia-awg awg show awg0');
 
@@ -186,7 +179,7 @@ describe.skipIf(!isDockerRunning)('Real Docker VPS Node E2E Integration Suite', 
     const teardownRes = await ProvisionService.teardown(serverId);
     expect(teardownRes.success).toBe(true);
 
-    const serverRow = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as any;
+    const serverRow = db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as any;
     const creds = ProvisionService.getCredentials(serverRow);
     const checkRes = await SshService.executeCommand(creds, 'docker ps -a --format "{{.Names}}"');
     expect(checkRes.stdout).not.toContain('amnezia-awg');

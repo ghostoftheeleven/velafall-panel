@@ -43,7 +43,7 @@ beforeAll(async () => {
   db.prepare(`INSERT INTO agent_jobs(id,host_id,server_id,plugin_id,target,action,state,created_at,expires_at)
     VALUES ('job-a',1,?,'fixture','fixture-main','restart','queued',?,?)`).run(nodeA, Date.now(), Date.now() + 120000);
   const nodeB = insertServer({ name: 'Node B', host: '198.51.100.72', sshPassword: null, awgVersion: 1, managedBy: 'amnezia', containerName: 'amnezia-awg2' });
-  db.prepare("UPDATE servers SET ssh_key = ?, sub_name = '🇩🇪 Берлин', sub_order = 3, needs_sync = 1, probe_port = 443, node_awg_go = 'v0.2.9' WHERE id = ?").run(encryptSecret('-----BEGIN KEY-----'), nodeB);
+  db.prepare("UPDATE vpn_nodes SET ssh_key = ?, sub_name = '🇩🇪 Берлин', sub_order = 3, needs_sync = 1, probe_port = 443, node_awg_go = 'v0.2.9' WHERE id = ?").run(encryptSecret('-----BEGIN KEY-----'), nodeB);
   const subA = insertSubscriber({ name: 'user-a', trafficLimit: 5 * 1024 ** 3, expireAt: '2027-01-01T00:00:00.000Z' });
   const subB = insertSubscriber({ name: 'пользователь-б', enabled: 0 });
   insertClient(nodeA, { name: 'a-phone', subscriberId: subA });
@@ -180,11 +180,20 @@ describe('архив со старой схемой БД', () => {
     const dataDir = newDataDir();
     const file = path.join(dataDir, 'legacy.dpm');
     fs.writeFileSync(file, legacyArchive);
+    // Cold offline upgrade. Only the digest in the release snapshot is accepted.
+    fs.mkdirSync(path.join(dataDir, 'modules'), {recursive:true});
+    for (const kind of ['client','server']) {
+      const file = path.join(process.env.VELAFALL_TEST_PLUGINS!, 'shared/modules/vpn', kind + '.mjs');
+      const bytes = fs.readFileSync(file);
+      const { createHash } = await import('node:crypto');
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      fs.writeFileSync(path.join(dataDir, 'modules', digest + '.mjs'), bytes);
+    }
     const result = await runCli(['file', '--path', file], dataDir, { MIGRATION_CODE: code });
     expect(result.status, result.stderr).toBe(0);
 
     expect(readDb<any>(dataDir, 'PRAGMA user_version')[0].user_version).toBe(SCHEMA_VERSION);
-    expect(readDb<any>(dataDir, "SELECT name, host, probe_port FROM servers")).toEqual([{ name: 'legacy', host: '198.51.100.99', probe_port: null }]);
+    expect(readDb<any>(dataDir, "SELECT name, host, probe_port FROM server_records")).toEqual([{ name: 'legacy', host: '198.51.100.99', probe_port: null }]);
     expect(readDb<any>(dataDir, 'SELECT name, token FROM subscribers')).toEqual([{ name: 'legacy-user', token: 'sub_legacy_token' }]);
     expect(readDb<any>(dataDir, "SELECT value FROM settings WHERE key = 'public_url'")).toEqual([{ value: 'https://legacy.example.com' }]);
     expect(readDb<any>(dataDir, "SELECT name FROM sqlite_master WHERE name = 'probe_results'")).toHaveLength(1);

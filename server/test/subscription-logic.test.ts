@@ -106,8 +106,8 @@ describe('публичная ссылка подписки', () => {
     const kept = insertServer({ name: 'Основной', host: '203.0.113.21' });
     const second = insertServer({ name: 'Второй', host: '203.0.113.22' });
     const hidden = insertServer({ name: 'Не установлен', status: 'uninstalled' });
-    db.prepare('UPDATE servers SET sub_name = ?, sub_order = 2 WHERE id = ?').run('🇩🇪 Германия', kept);
-    db.prepare('UPDATE servers SET sub_order = 1 WHERE id = ?').run(second);
+    db.prepare('UPDATE vpn_nodes SET sub_name = ?, sub_order = 2 WHERE id = ?').run('🇩🇪 Германия', kept);
+    db.prepare('UPDATE vpn_nodes SET sub_order = 1 WHERE id = ?').run(second);
     const subscriber = insertSubscriber({ name: 'Иван Петров' });
     insertClient(kept, { subscriberId: subscriber, name: 'visible-1' });
     insertClient(second, { subscriberId: subscriber, name: 'visible-2' });

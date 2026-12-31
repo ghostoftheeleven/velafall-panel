@@ -31,6 +31,12 @@ it.skipIf(!source)('все модули каталога работают вме
       for (const part of ['server','client'] as const) {
         if (!runtime?.[`${part}_url`]) continue;
         const file = part + '.mjs';
+        if (runtime.module) {
+          const module = readFileSync(join(dirname(source!), 'shared/modules', runtime.module.id, file));
+          const digest = createHash('sha256').update(module).digest('hex');
+          expect(digest).toBe(runtime.module[`${part}_sha256`]);
+          db.prepare('INSERT OR IGNORE INTO plugin_module_cache VALUES(?,?)').run(digest, module);
+        }
         const data = readFileSync(join(dirname(source!), 'plugins', plugin.id, file));
         expect(createHash('sha256').update(data).digest('hex'), plugin.id + '/' + file).toBe(runtime[`${part}_sha256`]);
         writeFileSync(join(directory,file),data);
@@ -61,4 +67,4 @@ it.skipIf(!source)('все модули каталога работают вме
     ssh.mockRestore();
     await env.close();
   }
-});
+}, 30_000);

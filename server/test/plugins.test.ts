@@ -73,13 +73,17 @@ describe('Система плагинов и сторонние репозито
     expect(initial.body.catalog.some((p: { kind: string }) => p.kind === 'builtin')).toBe(false);
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'amneziawg')).toMatchObject({
       kind: 'runtime',
-      version: '2.7.2',
+      version: '2.8.1',
+      min_panel_version: '0.3.67',
+      runtime: { module:{ abi:1,id:'vpn' }, worker:{ abi:1 } },
       sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
     expect(initial.body.catalog.find((p: { id: string }) => p.id === 'vless-reality')).toMatchObject({
       kind: 'runtime',
-      version: '2.6.2',
+      version: '2.7.1',
+      min_panel_version: '0.3.67',
+      runtime: { module:{ abi:1,id:'vpn' }, worker:{ abi:1 } },
       sdk_version: 5,
       provides: ['vpn', 'subscribers', 'subscription', 'bridges', 'partners'],
     });
@@ -343,7 +347,7 @@ describe('Система плагинов и сторонние репозито
 
   it('установка VLESS без зарегистрированного protocol provider отклоняется с 409', async () => {
     const serverId = insertServer({ name: 'vless-no-provider', status: 'uninstalled', awgPort: 443 });
-    db.prepare("UPDATE servers SET protocol = 'vless', subnet = '', container_name = 'dementia-xray', conf_path = '/opt/dementia-xray/config.json' WHERE id = ?").run(serverId);
+    db.prepare("UPDATE vpn_nodes SET protocol = 'vless', subnet = '', container_name = 'dementia-xray', conf_path = '/opt/dementia-xray/config.json' WHERE id = ?").run(serverId);
 
     await expect(ProvisionService.installServer(serverId)).rejects.toMatchObject({
       status: 409,
@@ -362,7 +366,7 @@ describe('Система плагинов и сторонние репозито
       message: 'Установите плагин «AmneziaWG» в каталоге плагинов',
     });
     expect(ssh.calls).toHaveLength(0);
-    expect(db.prepare('SELECT status FROM servers WHERE id = ?').get(serverId)).toEqual({ status: 'uninstalled' });
+    expect(db.prepare('SELECT status FROM server_records WHERE id = ?').get(serverId)).toEqual({ status: 'uninstalled' });
   });
 
   it('синхронизирует официальный каталог по постоянной ссылке из внешнего репозитория', async () => {
@@ -933,7 +937,7 @@ esac`, { mode: 0o700 });
     const serverCode = `export function register(ctx) {
   ctx.registerProtocolProvider('awg', { getDeployScript: () => '# awg runtime deploy' });
   ctx.registerUninstallBlocker(() =>
-    ctx.db.prepare("SELECT id, name FROM servers WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' AND remote_panel_id IS NULL ORDER BY id LIMIT 5").all()
+    ctx.db.prepare("SELECT id, name FROM vpn_nodes WHERE (protocol IS NULL OR protocol = 'awg') AND status != 'uninstalled' AND remote_panel_id IS NULL ORDER BY id LIMIT 5").all()
       .map((row) => ({ serverId: row.id, name: row.name }))
   );
 }
@@ -992,7 +996,7 @@ esac`, { mode: 0o700 });
       expect(del.body.error).toContain('Сначала удалите ноды AmneziaWG');
       expect(del.body.error).toContain('awg-guard-node');
 
-      db.prepare("UPDATE servers SET status = 'uninstalled' WHERE name = 'awg-guard-node'").run();
+      db.prepare("UPDATE vpn_nodes SET status = 'uninstalled' WHERE name = 'awg-guard-node'").run();
       expect((await admin.api('/api/plugins/amneziawg', 'DELETE')).status).toBe(200);
       expect(PluginRuntime.hasProtocolProvider('awg')).toBe(false);
     } finally {
@@ -1032,7 +1036,7 @@ esac`, { mode: 0o700 });
       expect((await admin.api('/api/plugins/repos', 'POST', { url: remote.url })).status).toBe(201);
       expect((await admin.api('/api/plugins/community.echo/install', 'POST')).status).toBe(200);
       const nodeId = await createNode('vless-port-node', '198.51.100.84');
-      db.prepare("UPDATE servers SET protocol = 'vless', status = 'online', awg_port = 443 WHERE id = ?").run(nodeId);
+      db.prepare("INSERT INTO vpn_profiles(server_id,protocol,status,awg_port) VALUES (?,'vless','online',443)").run(nodeId);
       stubSsh(() => ({ stdout: 'ok\n' }));
       const runRes = await admin.api(`/api/servers/${nodeId}/plugins/community.echo`, 'POST');
       expect(runRes.status).toBe(409);
@@ -1121,16 +1125,16 @@ esac`, { mode: 0o700 });
     expect(del.status).toBe(409);
     expect(del.body.error).toContain('Сначала удалите ноды AmneziaWG');
     expect(del.body.error).toContain('awg-in-use-node');
-    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE id = ?").run(awgNode);
+    db.prepare("UPDATE vpn_nodes SET status = 'uninstalled' WHERE id = ?").run(awgNode);
 
     installRow.run('vless-reality', runtimeManifest('vless-reality'));
     const vlessNode = insertServer({ name: 'vless-in-use-node', status: 'online' });
-    db.prepare("UPDATE servers SET protocol = 'vless' WHERE id = ?").run(vlessNode);
+    db.prepare("UPDATE vpn_nodes SET protocol = 'vless' WHERE id = ?").run(vlessNode);
     del = await admin.api('/api/plugins/vless-reality', 'DELETE');
     expect(del.status).toBe(409);
     expect(del.body.error).toContain('Сначала удалите ноды VLESS');
     expect(del.body.error).toContain('vless-in-use-node');
-    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE id = ?").run(vlessNode);
+    db.prepare("UPDATE vpn_nodes SET status = 'uninstalled' WHERE id = ?").run(vlessNode);
   });
 });
 

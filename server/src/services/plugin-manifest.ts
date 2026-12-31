@@ -8,6 +8,7 @@ import {
   type PluginKind,
   type PluginManifest,
   type PluginPermission,
+  type PluginModuleSpec,
   type PluginRuntimeSpec,
   type PluginDeclaredService,
   type PluginSettingField,
@@ -424,6 +425,29 @@ export function parseSdkVersion(value: unknown, pluginId: string): number | unde
   return version;
 }
 
+export function validateModuleSpec(input: unknown): PluginModuleSpec {
+  const spec = input as Record<string, unknown> | null;
+  const invalid = new HttpError(400, 'Проверьте версию, источник и контрольные суммы общего модуля');
+  if (!spec || spec.abi !== 1 || typeof spec.id !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/.test(spec.id) ||
+      typeof spec.version !== 'string' || !VERSION_RE.test(spec.version)) throw invalid;
+  const pair: PluginModuleSpec = { id: spec.id, version: spec.version, abi: 1,
+    server_url: '', server_sha256: '', client_url: '', client_sha256: '' };
+  let commit = '';
+  for (const part of ['server','client'] as const) {
+    const url = spec[`${part}_url`];
+    const hash = spec[`${part}_sha256`];
+    if (typeof url !== 'string' || typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) throw invalid;
+    const prefix = 'https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/';
+    const ref = url.slice(prefix.length, prefix.length + 40);
+    if (!/^[a-f0-9]{40}$/.test(ref) || (commit && commit !== ref) ||
+      url !== prefix + ref + '/shared/modules/' + spec.id + '/' + part + '.mjs') throw invalid;
+    commit = ref;
+    pair[`${part}_url`] = url;
+    pair[`${part}_sha256`] = hash;
+  }
+  return pair;
+}
+
 export function validateManifest(raw: unknown, allowBuiltin = false): PluginManifest {
   if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Некорректный манифест плагина');
   const m = raw as Record<string, unknown>;
@@ -501,6 +525,21 @@ export function validateManifest(raw: unknown, allowBuiltin = false): PluginMani
     const client_sha256 = typeof r.client_sha256 === 'string' && shaRe.test(r.client_sha256) ? r.client_sha256.toLowerCase() : undefined;
     if (client_url && !client_sha256) throw new HttpError(400, `Для runtime.client_url у ${m.id} нужен SHA-256`);
     if (server_url || client_url) runtime = { server_url, server_sha256, client_url, client_sha256 };
+    if (r.module !== undefined) {
+      if (!runtime?.server_url || !client_url || !permissions?.includes('protocols') || !permissions.includes('lifecycle') ||
+          !permissions.includes('db') || !permissions.includes('ssh') || m.kind !== 'runtime') {
+        throw new HttpError(400, 'Общий модуль доступен только официальному провайдеру с полным набором разрешений');
+      }
+      runtime.module = validateModuleSpec(r.module);
+    }
+    if (r.worker !== undefined) {
+      const pin = r.worker as Record<string,unknown> | null;
+      if (!runtime || !pin || pin.abi !== 1 || typeof pin.commit !== 'string' || !/^[0-9a-f]{40}$/.test(pin.commit) ||
+          typeof pin.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(pin.sha256)) {
+        throw new HttpError(400, 'Проверьте закрепление исполнителя');
+      }
+      runtime.worker = { abi: 1, commit: pin.commit, sha256: pin.sha256 };
+    }
   }
   if (m.kind === 'runtime' && !runtime) {
     throw new HttpError(400, `Для runtime-плагина ${m.id} обязателен runtime.server_url или runtime.client_url`);

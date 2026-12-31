@@ -9,6 +9,7 @@
  * Не заданный логин остаётся прежним (если администратора ещё нет — генерируется случайный); не заданный пароль генерируется
  * случайным и показывается один раз. Пароль, переданный через окружение, не выводится.
  */
+import { preflightModules } from '../plugins/modules.js';
 import { db, initDatabase } from '../db/index.js';
 import { AuthService, MIN_PASSWORD_LENGTH, USERNAME_PATTERN } from '../services/auth.service.js';
 
@@ -19,6 +20,7 @@ if (providedPassword && providedPassword.length < MIN_PASSWORD_LENGTH) {
   process.exit(1);
 }
 
+await preflightModules();
 initDatabase();
 const existing = db.prepare('SELECT username FROM admins ORDER BY id LIMIT 1').get() as { username: string } | undefined;
 const username = process.env.PANEL_USER || existing?.username || AuthService.randomLogin();

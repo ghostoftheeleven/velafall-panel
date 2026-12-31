@@ -35,7 +35,7 @@ describe('API: Подписчики и подписки (интеграцион�
     const s = await res.json();
     serverId = s.id;
     // Имитируем успешную установку сервера
-    db.prepare("UPDATE servers SET status = 'online', sub_name = '🇫🇮 Хельсинки' WHERE id = ?").run(serverId);
+    db.prepare("UPDATE vpn_nodes SET status = 'online', sub_name = '🇫🇮 Хельсинки' WHERE id = ?").run(serverId);
   });
 
   afterAll(async () => {

@@ -24,7 +24,7 @@ const json = (reply: Reply) => JSON.parse(reply.body);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 beforeAll(async () => {
-  panel = await startPanel();
+  panel = await startPanel({}, true);
   child = panel.child;
   port = panel.port;
   token = panel.token;

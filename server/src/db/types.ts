@@ -43,17 +43,35 @@ export interface SubscriberRow {
   created_at: string;
 }
 
-export interface ServerRow {
+/** Physical inventory in servers. status is a neutral compatibility column. */
+export interface MachineRow {
   id: number;
   name: string;
   host: string;
   host_id?: number | null;
-  agent_plugin_id?: string | null;
   ssh_port: number;
   ssh_user: string;
   ssh_password: string | null;
   ssh_key: string | null;
   host_key: string | null;
+  status: string;
+  last_seen: string | null;
+  monitor_status: string;
+  monitor_fail_count: number;
+  monitor_error: string | null;
+  remote_panel_id: number | null;
+  remote_node_id: number | null;
+  rustdesk_public_key: string | null;
+  tags?: string | null;
+  country: string | null;
+  created_at: string;
+}
+
+/** Physical plugin settings. The server ID is the primary key and a cascading foreign key. */
+export interface ProfileRow {
+  server_id: number;
+  status: string;
+  agent_plugin_id?: string | null;
   awg_port: number;
   deployed_port: number | null;
   subnet: string;
@@ -86,28 +104,18 @@ export interface ServerRow {
   managed_by: string;
   sub_name: string | null;
   sub_order: number;
-  status: string;
   needs_sync: number;
   needs_apply: number;
   fail_count: number;
   last_error: string | null;
-  last_seen: string | null;
-  monitor_status: string;
-  monitor_fail_count: number;
-  monitor_error: string | null;
-  remote_panel_id: number | null;
-  remote_node_id: number | null;
   node_awg_go: string | null;
   node_awg_tools: string | null;
   node_image: string | null;
   node_image_created: string | null;
   node_info_at: string | null;
-  rustdesk_public_key: string | null;
   probe_port: number | null;
   stub_port: number | null;
   stub_token: string | null;
-  tags?: string | null;
-  country: string | null;
   protocol: string;
   reality_sni: string | null;
   reality_dest: string | null;
@@ -133,8 +141,11 @@ export interface ServerRow {
   extra_ports_error: string | null;
   /** JSON колонок порта/подсети/параметров, заведомо работающих на ноде — база отката неудачных правок (инвариант 28) */
   applied_baseline: string | null;
-  created_at: string;
+  last_peer_sync: string | null;
 }
+
+/** Read model for server_records and older SDK consumers. Never INSERT this into servers. */
+export interface ServerRow extends MachineRow, Omit<ProfileRow, 'server_id' | 'status'> {}
 
 export interface ClientRow {
   id: number;

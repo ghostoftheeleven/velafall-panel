@@ -33,9 +33,6 @@ export const PanelSettingsCard: React.FC<{ onSaved?: (settings: PanelSettings) =
     try {
       const patch: Partial<PanelSettings> = {};
       if (form.public_url !== snapshot.public_url) patch.public_url = form.public_url;
-      if (form.client_dns !== snapshot.client_dns) patch.client_dns = form.client_dns;
-      const clientMtu = Number(form.client_mtu);
-      if (clientMtu !== Number(snapshot.client_mtu)) patch.client_mtu = clientMtu;
 
       const saved = await api.updateSettings(patch);
       setSnapshot(saved);
@@ -43,7 +40,7 @@ export const PanelSettingsCard: React.FC<{ onSaved?: (settings: PanelSettings) =
       onSaved?.(saved);
       setMessage({
         type: 'success',
-        text: 'Настройки сохранены. DNS и MTU применятся к новым конфигам и при следующем обновлении подписок.',
+        text: 'Настройки панели сохранены.',
       });
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message });
@@ -59,7 +56,7 @@ export const PanelSettingsCard: React.FC<{ onSaved?: (settings: PanelSettings) =
         <h3 className="text-base font-semibold text-ink">Настройки панели</h3>
       </div>
 
-      <SettingsHistory key={JSON.stringify(snapshot)} scope="panel" current={form} onDraft={values => {
+      <SettingsHistory key={JSON.stringify(snapshot)} scope="panel" fields={{public_url:'Публичный адрес'}} current={form} onDraft={values => {
         setForm({ ...form, ...values });
         setMessage(null);
       }} />
@@ -77,7 +74,7 @@ export const PanelSettingsCard: React.FC<{ onSaved?: (settings: PanelSettings) =
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="md:col-span-2">
-          <label htmlFor="panel-address" className="block text-xs font-medium text-muted mb-1">Публичный адрес панели (для ссылок подписок)</label>
+          <label htmlFor="panel-address" className="block text-xs font-medium text-muted mb-1">Публичный адрес панели</label>
           <input id="panel-address"
             type="url"
             placeholder={window.location.origin}
@@ -86,25 +83,8 @@ export const PanelSettingsCard: React.FC<{ onSaved?: (settings: PanelSettings) =
             className={inputClass}
           />
           <p className="text-xs text-faint mt-1">
-            Укажите, если панель открыта через SSH-туннель, localhost или внутренний адрес. Иначе пользователи получат нерабочую ссылку.
+            Укажите, если панель открыта через SSH-туннель, localhost или внутренний адрес. Внешний адрес используется при создании ссылок.
           </p>
-        </div>
-
-        <div>
-          <label htmlFor="panel-dns" className="block text-xs font-medium text-muted mb-1">DNS для клиентов</label>
-          <input id="panel-dns" value={form.client_dns} onChange={(e) => update('client_dns', e.target.value)} className={inputClass} />
-        </div>
-
-        <div>
-          <label htmlFor="panel-mtu" className="block text-xs font-medium text-muted mb-1">MTU клиентов</label>
-          <input id="panel-mtu"
-            type="number"
-            min={576}
-            max={1500}
-            value={form.client_mtu}
-            onChange={(e) => update('client_mtu', Number(e.target.value))}
-            className={inputClass}
-          />
         </div>
 
       </div>

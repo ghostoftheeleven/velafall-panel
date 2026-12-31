@@ -29,7 +29,7 @@ afterEach(async () => {
 describe('обновление образов нод', () => {
   it('проверяет и обновляет образ через исполнителя без обращения к SSH', async () => {
     const id = insertServer();
-    db.prepare("UPDATE servers SET ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg' WHERE id=?").run(id);
+    db.prepare("UPDATE vpn_nodes SET ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg' WHERE id=?").run(id);
     const ssh = stubSsh(() => { throw new Error('Вызов SSH'); });
     const task = vi.spyOn(tasks, 'pluginTask').mockImplementation(async (_server, _plugin, _op, data) =>
       ({code:0, stdout: images + (data.mode === 'update' ? '---DEMENTIA_UPDATED---\n' : ''), stderr:''}));
@@ -53,12 +53,12 @@ describe('обновление образов нод', () => {
     db.prepare('UPDATE clients SET partner_id = ? WHERE id = ?').run(partner, pc.id);
     const clients = db.prepare('SELECT * FROM clients ORDER BY id').all();
     const subscriber = db.prepare('SELECT * FROM subscribers').all();
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(id);
+    const server = db.prepare('SELECT * FROM server_records WHERE id = ?').get(id);
     const ssh = stubSsh(() => ({ stdout: images + '---DEMENTIA_UPDATED---\n' }));
     await NodeUpdateService.operate(id, 'update');
     expect(db.prepare('SELECT * FROM clients ORDER BY id').all()).toEqual(clients);
     expect(db.prepare('SELECT * FROM subscribers').all()).toEqual(subscriber);
-    expect(db.prepare('SELECT * FROM servers WHERE id = ?').get(id)).toEqual(server);
+    expect(db.prepare('SELECT * FROM server_records WHERE id = ?').get(id)).toEqual(server);
     expect(ssh.calls[0].command).toContain('sudo -n timeout --signal=TERM --kill-after=30s 18m bash');
     expect(ssh.calls[0].input).not.toContain('AWG_CONF_B64');
     expect(NodeUpdateService.state(id)).toMatchObject({ available: 0, current_image: newImage, result: 'updated', error: null });
@@ -87,7 +87,7 @@ describe('обновление образов нод', () => {
 
   it('сохраняет безопасный текст и статус HttpError от транспорта вместо общего сообщения об откате', async () => {
     const id = insertServer();
-    db.prepare("UPDATE servers SET ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg' WHERE id=?").run(id);
+    db.prepare("UPDATE vpn_nodes SET ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg' WHERE id=?").run(id);
     const expected = 'Обновите агент один раз в разделе «Управление агентом»';
     vi.spyOn(tasks, 'pluginTask').mockRejectedValue(new HttpError(409, expected));
     await expect(NodeUpdateService.operate(id, 'update')).rejects.toMatchObject({ status: 409, message: expected });
@@ -109,7 +109,7 @@ describe('обновление образов нод', () => {
   it('не трогает импортированные, партнёрские, недоступные ноды и ноды с неприменёнными изменениями', async () => {
     const foreign = insertServer({ managedBy: 'amnezia' });
     const offline = insertServer({ status: 'offline' });
-    const pending = insertServer(); db.prepare('UPDATE servers SET needs_sync = 1 WHERE id = ?').run(pending);
+    const pending = insertServer(); db.prepare('UPDATE vpn_nodes SET needs_sync = 1 WHERE id = ?').run(pending);
     const remote = insertServer();
     const panel = Number(db.prepare("INSERT INTO remote_panels(name, base_url, token) VALUES ('p', 'https://p.example', 'x')").run().lastInsertRowid);
     db.prepare('UPDATE servers SET remote_panel_id = ? WHERE id = ?').run(panel, remote);

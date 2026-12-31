@@ -31,11 +31,11 @@ it('показывает статус защиты и сохраняет чер�
   expect(await screen.findByText('HTTPS включён')).toBeVisible();
   expect(screen.getByText('Настройка HTTPS')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Панель и меню' }));
-  const dns = await screen.findByLabelText('DNS для клиентов');
-  fireEvent.change(dns, { target: { value: '1.1.1.1' } });
+  const address = await screen.findByLabelText('Публичный адрес панели');
+  fireEvent.change(address, { target: { value: 'https://example.test' } });
   fireEvent.click(screen.getByRole('button', { name: 'Копии и перенос' }));
   expect(screen.getByText('Архивы')).toBeVisible();
-  expect(dns).not.toBeVisible();
+  expect(address).not.toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Панель и меню' }));
-  expect(screen.getByLabelText('DNS для клиентов')).toHaveValue('1.1.1.1');
+  expect(screen.getByLabelText('Публичный адрес панели')).toHaveValue('https://example.test');
 });

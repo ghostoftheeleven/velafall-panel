@@ -1,5 +1,6 @@
+import { features } from '../features/index.js';
 import { db } from '../db/index.js';
-import type { ServerRow } from '../db/types.js';
+import type { MachineRow } from '../db/types.js';
 import { heartbeatOnline } from '../monitoring/heartbeat.js';
 import { MigrationService } from '../services/migration.service.js';
 import { LiveService } from '../services/live.service.js';
@@ -9,7 +10,7 @@ import { isExclusiveBusy, runExclusive } from '../services/provision-queue.js';
 import { ServerMetricsService } from '../services/server-metrics.service.js';
 
 async function sample(id: number) {
-  const server = db.prepare('SELECT * FROM servers WHERE id=? AND remote_panel_id IS NULL').get(id) as ServerRow | undefined;
+  const server = db.prepare('SELECT * FROM servers WHERE id=? AND remote_panel_id IS NULL').get(id) as MachineRow | undefined;
   if (!server || server.status === 'installing') return;
   let result: { ok: boolean; cause?: unknown; error?: string | null };
   if (server.ssh_key || server.ssh_password) {
@@ -33,7 +34,9 @@ async function sample(id: number) {
 }
 
 export async function monitorMachines(stopped: () => boolean) {
-  const rows = db.prepare('SELECT id FROM servers WHERE remote_panel_id IS NULL').all();
+  const rows = db.prepare(features.background
+    ? "SELECT id FROM server_records WHERE remote_panel_id IS NULL AND protocol=''"
+    : 'SELECT id FROM servers WHERE remote_panel_id IS NULL').all();
   let next = 0;
   const poll = async () => {
     while (next < rows.length && !stopped() && !MigrationService.isBackgroundPaused()) {

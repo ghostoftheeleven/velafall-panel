@@ -1,3 +1,6 @@
+import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { configureWorker } from '../services/agent-tasks.js';
+import { isServiceWorker } from '../services/service-workers.js';
 import { managedServers } from '../services/agent-conversion.js';
 import { Router } from 'express';
 import { db, transaction } from '../db/index.js';
@@ -12,18 +15,44 @@ import { PluginService } from '../services/plugin.service.js';
 import { asyncHandler, HttpError, parseId } from '../utils/http.js';
 import { LiveService } from '../services/live.service.js';
 import { EventService } from '../services/event.service.js';
-import { parseServerTags, normalizeServerTags, getServerOr404, getLocalServerOr404 } from './server-data.js';
-import { serializeServer, selectServerWithCounts, listServers, createMachine, updateMachine } from '../inventory/machines.js';
+import { validateName, parseServerTags, normalizeServerTags, getServerOr404, getLocalServerOr404 } from './server-data.js';
+import { serializeServer, selectServerWithCounts, listServers, createMachine, updateMachine, insertMachine, machineAddress } from '../inventory/machines.js';
 
 export const serversRouter = Router();
 
 export { parseServerTags, normalizeServerTags, serializeServer };
 
+const hostFields = new Set(['name','host','ssh_port','ssh_user','ssh_key','ssh_password','auth_type','reset_host_key','tags','country']);
+function requireMachineInput(input: Record<string,unknown>) {
+  if (Object.keys(input).some(key => !hostFields.has(key) && !(key === 'protocol' && !input[key]))) {
+    throw new HttpError(409, 'Для параметров сервиса установите соответствующий плагин');
+  }
+}
+
 // Common machine lifecycle runs without an extension. Explicit profiles retain their legacy routes.
-serversRouter.post('/', (req, res, next) => {
+serversRouter.post('/', (req: AuthenticatedRequest, res, next) => {
   const data = req.body ?? {};
+  // Older clients can bind an ordinary service via POST /servers as well.
+  // Never send that request to a protocol provider, even if one is active.
+  if (typeof data.agent_plugin_id === 'string' && isServiceWorker(data.agent_plugin_id)) {
+    if (!req.secure || req.apiKey || req.user?.role !== 'admin') throw new HttpError(403, 'Требуется сеанс администратора по HTTPS');
+    if (!Number.isSafeInteger(data.agent_host_id) || data.ssh_password || data.ssh_key || data.protocol) {
+      throw new HttpError(400, 'Выберите агента и плагин без передачи данных SSH');
+    }
+    const id = transaction(() => {
+      if (!db.prepare('SELECT 1 FROM hosts WHERE id=? AND revoked_at IS NULL').get(data.agent_host_id)) {
+        throw new HttpError(404, 'Агент не найден');
+      }
+      const created = insertMachine({name:validateName(data.name), host:machineAddress(data.host), agentId:data.agent_host_id});
+      configureWorker(data.agent_host_id, created, data.agent_plugin_id, true);
+      return created;
+    });
+    EventService.log('info', 'server.created', 'Добавлен сервер «' + data.name + '»', { kind:'server',id });
+    return res.status(201).json(serializeServer(selectServerWithCounts(id)));
+  }
   if (features.handlesCreation?.(data)) return next();
   if (data.protocol || data.agent_host_id != null) throw new HttpError(409, 'Провайдер протокола недоступен');
+  if (!features.handlesCreation) requireMachineInput(data);
   const id = createMachine(data);
   const server = serializeServer(selectServerWithCounts(id));
   EventService.log('info', 'server.created', 'Добавлен сервер «' + data.name + '»', { kind: 'server', id });
@@ -35,8 +64,11 @@ serversRouter.put('/:id', (req, res, next) => {
   const row = getLocalServerOr404(id);
   const body = req.body ?? {};
   if (row.protocol) {
-    if (!features.serverRoutes) throw new HttpError(409, 'Для изменения нужен провайдер установленного профиля');
-    return next();
+    if (features.serverRoutes && features.supports?.(row.protocol) !== false) return next();
+    // An inactive draft must not prevent a machine rename or SSH credential rotation.
+    if (Object.keys(body).some(k => !hostFields.has(k) || (k === 'host' && body.host !== row.host))) {
+      throw new HttpError(409, 'Для изменения профиля нужен его плагин');
+    }
   }
   if (isExclusiveBusy(id)) throw new HttpError(409, 'Дождитесь окончания операции');
   if (features.handlesUpdate?.(body)) {
@@ -46,6 +78,7 @@ serversRouter.put('/:id', (req, res, next) => {
     features.prepareProtocol(row, body.protocol);
   } else {
     if (body.protocol) throw new HttpError(409, 'Провайдер протокола недоступен');
+    if (!features.handlesUpdate) requireMachineInput(body);
     updateMachine(row, body);
   }
   EventService.log('info', 'server.updated', 'Изменены настройки сервера №' + id, { kind: 'server', id });
@@ -59,7 +92,7 @@ serversRouter.delete('/:id', asyncHandler(async (req, res, next) => {
     if (res.statusCode >= 200 && res.statusCode < 300) PluginRuntime.forgetNode(id);
   });
   if (row.protocol) {
-    if (!features.serverRoutes) throw new HttpError(409, 'Для удаления нужен провайдер установленного профиля');
+    if (!features.serverRoutes || features.supports?.(row.protocol) === false) throw new HttpError(409, 'Для удаления нужен провайдер установленного профиля');
     return next();
   }
   if (isExclusiveBusy(id)) throw new HttpError(409, 'Дождитесь окончания операции');

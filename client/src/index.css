@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@source "./extensions";
+@source not "./extensions";
 
 /* Сборка панели не имеет доступа к исходникам внешних client.mjs.
    Включаем утилиты опубликованных модулей, отсутствующие в JSX ядра. */

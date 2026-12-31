@@ -88,7 +88,7 @@ describe.skipIf(!available)('Заглушка и мост на реальных 
   it('заглушка ставится на свободный порт и отвечает по TCP страницей с меткой', async () => {
     stubPort = await m.ProvisionService.ensureProbeStub(serverId);
     expect(stubPort).toBeGreaterThanOrEqual(20000);
-    const row = m.db.prepare('SELECT stub_port, stub_token FROM servers WHERE id = ?').get(serverId);
+    const row = m.db.prepare('SELECT stub_port, stub_token FROM server_records WHERE id = ?').get(serverId);
     expect(row.stub_port).toBe(stubPort);
 
     // запрос «проверяющего узла» — с другого узла сети
@@ -129,7 +129,7 @@ describe.skipIf(!available)('Заглушка и мост на реальных 
     // Клиент обращается к мосту на его порт — отвечает заглушка ноды
     const listen = m.BridgeService.get(bridgeId).links[0].listen_port;
     expect(listen).toBe(51820);
-    const token = m.db.prepare('SELECT stub_token FROM servers WHERE id = ?').get(serverId).stub_token;
+    const token = m.db.prepare('SELECT stub_token FROM server_records WHERE id = ?').get(serverId).stub_token;
     const viaBridge = await run(NODE_SSH, `curl -s --max-time 10 http://${bridgeIp}:${listen}/viabridge`);
     expect(viaBridge.stdout).toContain(token);
 

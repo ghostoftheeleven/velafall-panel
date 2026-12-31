@@ -89,7 +89,7 @@ function ConversionDialog({ server, onChanged, onClose }: Props & { onClose: () 
       onSubmit={e => { e.preventDefault(); void submit(); }}>
       <h2 className="font-semibold text-lg">Перевести на агент</h2>
       <p className="break-all font-medium">{server.name} · {server.host}</p>
-      <p>Панель подключится по SSH и установит агент со службой управления от root. Для установленного VPN она также подключит исполнитель плагина. Доступ по SSH сохранится.</p>
+      <p>Панель подключится по SSH и установит агент со службой управления от root. Для установленного профиля она также подключит исполнитель плагина. Доступ по SSH сохранится.</p>
       {secure ? <>
         <Field label="HTTPS-адрес панели для сервера" type="url" required pattern="https://.+" value={url}
           disabled={busy} onChange={event => setUrl(event.target.value)} />

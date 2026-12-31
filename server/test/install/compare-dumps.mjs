@@ -13,6 +13,13 @@ let rows = 0;
 const MIGRATION_SETTINGS_KEYS = new Set(['traffic_since']);
 const upgraded = Number(after.__user_version) > Number(before.__user_version);
 
+// v59 relocates service fields without changing values. Compare each original
+// column against the row with the same ID across both physical tables.
+if (before.__user_version < 59 && after.__user_version >= 59 && before.servers?.length) {
+  const profiles = new Map(after.vpn_profiles.map(({server_id, ...row}) => [server_id, row]));
+  after.servers = after.servers.map(row => ({ ...row, ...profiles.get(row.id) }));
+}
+
 for (const [table, beforeRows] of Object.entries(before)) {
   if (table === '__user_version' || skip.includes(table)) continue;
   const afterRows = after[table];

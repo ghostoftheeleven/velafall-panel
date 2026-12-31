@@ -89,14 +89,14 @@ function dockerPlugin(id: string) {
 }
 
 function localServer(serverId: number, remoteError = 'Это нода партнёра') {
-  const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
+  const server = db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as ServerRow | undefined;
   if (!server) throw new HttpError(404, 'Сервер не найден');
   if (server.remote_panel_id) throw new HttpError(400, remoteError);
   return server;
 }
 
 export function listServerPlugins(serverId: number): ServerPluginInstanceInfo[] {
-  const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | undefined;
+  const server = db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as ServerRow | undefined;
   if (!server || server.remote_panel_id) return [];
 
   const { entries } = readCatalog();

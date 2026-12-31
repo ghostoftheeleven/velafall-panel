@@ -13,7 +13,7 @@ describe.skipIf(!available)('обновление образа на настоя
   let m: any;
   let id: number;
   let keys: string[];
-  const credentials = () => m.ProvisionService.getCredentials(m.db.prepare('SELECT * FROM servers WHERE id = ?').get(id));
+  const credentials = () => m.ProvisionService.getCredentials(m.db.prepare('SELECT * FROM server_records WHERE id = ?').get(id));
   const ssh = (command: string, input?: string) => m.SshService.executeCommand(credentials(), command, { input, timeoutMs: 120000 });
   const peers = async () => (await ssh('docker exec amnezia-awg awg show awg0 peers')).stdout.trim().split(/\s+/).sort();
   const clients = () => m.db.prepare('SELECT * FROM clients WHERE server_id = ? ORDER BY id').all(id);

@@ -133,7 +133,7 @@ describe.skipIf(!available)('XHTTP Reality на двух реальных SSH-х
     const original = ProvisionContext.getCredentials.bind(ProvisionContext);
     vi.spyOn(ProvisionContext, 'getCredentials').mockImplementation((server) => ({ ...original(server), host: '127.0.0.1' }));
     nodeId = insertServer({ name: 'Cascade exit', host: nodeIp, sshPassword: 'rootpass123', awgPort: VPN_PORT });
-    db.prepare('UPDATE servers SET ssh_port = ?, stub_port = ? WHERE id = ?').run(NODE_SSH, STUB_PORT, nodeId);
+    db.prepare('UPDATE vpn_nodes SET ssh_port = ?, stub_port = ? WHERE id = ?').run(NODE_SSH, STUB_PORT, nodeId);
     bridgeId = BridgeService.create({ name: 'Cascade entrance', host: '127.0.0.1', ssh_port: BRIDGE_SSH, ssh_password: 'rootpass123', country: 'ru' });
     expect(await BridgeService.setLinks(bridgeId, [{ server_id: nodeId }])).toEqual({ success: true });
     const bridge = await BridgeService.install(bridgeId);
@@ -203,7 +203,7 @@ describe.skipIf(!available)('XHTTP Reality на двух реальных SSH-х
   }, FIRST_CASCADE_TIMEOUT);
 
   it('для VLESS пересылает TCP на VPN-порт ноды', async () => {
-    m.db.prepare("UPDATE servers SET protocol = 'vless', awg_port = ?, deployed_port = ?, stub_port = NULL WHERE id = ?")
+    m.db.prepare("UPDATE vpn_nodes SET protocol = 'vless', awg_port = ?, deployed_port = ?, stub_port = NULL WHERE id = ?")
       .run(STUB_PORT, STUB_PORT, nodeId);
     const enabled = await m.BridgeService.setCascade(bridgeId, nodeId, CASCADE_PORT, TEST_SNI);
     expect(enabled.success, enabled.error).toBe(true);
@@ -243,7 +243,7 @@ describe.skipIf(!available)('XHTTP Reality на двух реальных SSH-х
       awgPort: VLESS_PORT, deployedPort: null, status: 'uninstalled',
     });
     const params = vlessParamsToColumns({ ...generateVlessParams(), reality_sni: TEST_SNI, reality_dest: `${TEST_SNI}:443` });
-    m.db.prepare(`UPDATE servers SET protocol = 'vless', ssh_port = ?, ${Object.keys(params).map((key) => `${key} = ?`).join(', ')} WHERE id = ?`)
+    m.db.prepare(`UPDATE vpn_nodes SET protocol = 'vless', ssh_port = ?, ${Object.keys(params).map((key) => `${key} = ?`).join(', ')} WHERE id = ?`)
       .run(NODE_SSH, ...Object.values(params), vlessId);
     const installed = await m.ProvisionService.installServer(vlessId);
     expect(installed.success, installed.error).toBe(true);

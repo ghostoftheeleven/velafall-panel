@@ -32,7 +32,7 @@ beforeAll(async () => {
   env = await startTestServer();
   const awgId = insertServer({ name: 'AWG Германия', host: '203.0.113.10' });
   vlessId = insertServer({ name: 'VLESS Финляндия / основной', host: '203.0.113.50', awgPort: 443 });
-  db.prepare(`UPDATE servers SET protocol = 'vless', reality_sni = 'www.microsoft.com',
+  db.prepare(`UPDATE vpn_nodes SET protocol = 'vless', reality_sni = 'www.microsoft.com',
     reality_dest = 'www.microsoft.com:443', reality_short_ids = ?, xray_flow = 'xtls-rprx-vision',
     xray_fingerprint = 'chrome' WHERE id = ?`).run(JSON.stringify(['0123456789abcdef']), vlessId);
   const subscriber = insertSubscriber({ name: 'Смешанный пользователь' });

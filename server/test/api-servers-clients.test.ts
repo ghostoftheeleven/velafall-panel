@@ -283,7 +283,7 @@ describe('API: Серверы и клиенты (интеграционное т
     expect(createdRes.status).toBe(201);
     const created = await createdRes.json();
     const id = created.id as number;
-    const before = db.prepare('SELECT container_name, protocol FROM servers WHERE id = ?').get(id) as { container_name: string; protocol: string };
+    const before = db.prepare('SELECT container_name, protocol FROM server_records WHERE id = ?').get(id) as { container_name: string; protocol: string };
     expect(before.protocol).toBe('vless');
     expect(before.container_name).toBe('dementia-xray');
 
@@ -294,7 +294,7 @@ describe('API: Серверы и клиенты (интеграционное т
     });
     expect(put.status).toBe(200);
 
-    const row = db.prepare('SELECT protocol, container_name, conf_path, iface, awg_tool, managed_by FROM servers WHERE id = ?').get(id) as {
+    const row = db.prepare('SELECT protocol, container_name, conf_path, iface, awg_tool, managed_by FROM server_records WHERE id = ?').get(id) as {
       protocol: string; container_name: string; conf_path: string; iface: string; awg_tool: string; managed_by: string;
     };
     expect(row).toEqual({

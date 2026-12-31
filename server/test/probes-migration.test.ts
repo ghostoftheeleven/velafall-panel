@@ -56,7 +56,7 @@ it('пауза переноса в середине обхода останав�
   ProbeService.pollDelayMs = 0;
   ProbeService.pollTotalMs = 150;
   const serverId = insertServer({ host: '203.0.113.9' });
-  db.prepare('UPDATE servers SET stub_port = 34567 WHERE id = ?').run(serverId);
+  db.prepare('UPDATE vpn_nodes SET stub_port = 34567 WHERE id = ?').run(serverId);
   const afterRun = vi.fn(async () => {});
   ProbeService.afterRun = afterRun;
 

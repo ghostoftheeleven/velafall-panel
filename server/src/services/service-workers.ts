@@ -8,6 +8,18 @@ import { compareVersions } from './plugin-manifest.js';
 export const isServiceWorker = (id: string) => Object.hasOwn(features.profiles, id) &&
   features.profiles[id].installer !== 'protocol';
 
+// Legacy manifests use the last published pin available at the time of the
+// transition. A new installation always uses the pin in its installed manifest.
+export function workerPin(id: string, plugin = activePlugins(id).get(id)) {
+  const fallback = features.workers[id];
+  const worker = plugin?.repo === 'official' && plugin.manifest.id === id ? plugin.manifest.runtime?.worker : undefined;
+  if (!worker) return fallback;
+  if (!fallback || worker.abi !== 1 || !/^[0-9a-f]{40}$/.test(worker.commit) || !/^[0-9a-f]{64}$/.test(worker.sha256)) {
+    throw new HttpError(409, 'Проверьте версию исполнителя в установленном манифесте');
+  }
+  return { commit: worker.commit, sha256: worker.sha256 };
+}
+
 export function workerManifest(plugin?: ActivePlugin) {
   if (plugin?.repo === 'official' && Object.hasOwn(features.workers, plugin.manifest.id)) return plugin.manifest;
 }
@@ -82,7 +94,7 @@ export function serviceAgent(pluginId: string, version?: string) {
           WHERE b.server_id=? AND b.plugin_id=? AND b.host_id=? AND s.remote_panel_id IS NULL
           AND h.kind='agent' AND h.revoked_at IS NULL`).get(server.id, pluginId, hostId);
       if (!authorized()) throw new HttpError(409, 'Подтвердите привязку исполнителя к агенту');
-      const result = await AgentJobs.task(hostId, server.id, pluginId, operation, payload, authorized, features.workers[pluginId].sha256);
+      const result = await AgentJobs.task(hostId, server.id, pluginId, operation, payload, authorized, workerPin(pluginId).sha256);
       if (result.code === 125) throw new HttpError(409, AgentJobs.automatic(hostId)
         ? 'Агент не смог проверить исполнитель. Проверьте доступ к официальному каталогу и версию панели.'
         : 'Обновите агент один раз в разделе «Плагины и задания»');

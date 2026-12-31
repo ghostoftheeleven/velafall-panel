@@ -15,10 +15,10 @@ afterAll(async () => { await env.close(); });
 
 it('группирует дубли, хранит частичный результат и не запускает две группы одновременно', async () => {
   const { api } = createAdminApi(env, 'jobadmin');
-  const created = await api('/api/servers', 'POST', { name: 'job', host: '203.0.113.77', ssh_user: 'root', ssh_password: 'test' });
+  const created = await api('/api/servers', 'POST', { protocol: 'awg', name: 'job', host: '203.0.113.77', ssh_user: 'root', ssh_password: 'test' });
   expect(created.status).toBe(201);
   const id = created.body.id;
-  db.prepare("UPDATE servers SET status='online' WHERE id=?").run(id);
+  db.prepare("UPDATE vpn_nodes SET status='online' WHERE id=?").run(id);
   const url = '/api/servers/operations';
   expect((await api(url, 'POST', {server_ids: []})).status).toBe(400);
   let release!: () => void;

@@ -21,7 +21,7 @@ const archiveHeaders = (code: string) => migrationRequestHeaders(code, 'GET', '/
 const newServer = { name: 'process-node', host: '203.0.113.60', ssh_password: 'x' };
 
 beforeAll(async () => {
-  panel = await startPanel();
+  panel = await startPanel({}, true);
   base = `http://127.0.0.1:${panel.port}`;
 }, 60000);
 

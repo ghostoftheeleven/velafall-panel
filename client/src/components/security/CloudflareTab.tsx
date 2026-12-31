@@ -189,8 +189,8 @@ export const CloudflareTab: React.FC<TabProps> = ({
           <span>Проксировать панель через Cloudflare (оранжевое облако)</span>
         </label>
         <p className="text-xs text-muted pl-6">
-          Откроет отдельный HTTPS-порт (например 443 без номера порта) и скроет сайт, API и подписки за Cloudflare.
-          Для AmneziaWG оставьте IP сервера или отдельный DNS-домен без проксирования — VPN продолжит работать напрямую на том же сервере.
+          Откроет отдельный HTTPS-порт для сайта и API панели за Cloudflare.
+          Для прямого доступа к другим сервисам используйте отдельное имя без проксирования или IP сервера.
         </p>
       </div>
 
@@ -266,7 +266,7 @@ export const CloudflareTab: React.FC<TabProps> = ({
         <div className="bg-card border border-line rounded-xl p-3 text-xs text-muted space-y-1">
           <p>В Cloudflare выберите SSL/TLS → Full (strict). Режим Flexible не подходит. Откройте выбранный TCP-порт в фаерволе VPS и у хостинга.</p>
           <p>Порт 443 позволяет открыть домен без номера порта. Если он занят другим сайтом, выберите другой HTTPS-порт из списка. Текущий порт панели останется доступен.</p>
-          <p>Для API и подписок (/api, /sub) не включайте кэширование и проверки CAPTCHA: VPN-приложения не смогут их пройти.</p>
+          <p>Для API и публичных адресов плагинов отключите кэширование и CAPTCHA, чтобы сохранить доступ приложений.</p>
         </div>
       ) : (
         <div className="flex items-center gap-2">

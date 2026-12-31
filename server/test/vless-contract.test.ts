@@ -38,9 +38,10 @@ describe('миграция v15 (VLESS)', () => {
     const { db, initDatabase } = await openAt(14);
     db.prepare("INSERT INTO servers (name, host) VALUES ('old', '198.51.100.1')").run();
     initDatabase();
-    expect((db.prepare('SELECT protocol FROM servers').get() as any).protocol).toBe('awg');
+    expect((db.prepare('SELECT protocol FROM server_records').get() as any).protocol).toBe('awg');
 
-    const server = db.prepare("INSERT INTO servers (name, host, protocol) VALUES ('v', '198.51.100.2', 'vless')").run().lastInsertRowid;
+    const server = db.prepare("INSERT INTO servers (name, host) VALUES ('v', '198.51.100.2')").run().lastInsertRowid;
+    db.prepare("INSERT INTO vpn_profiles(server_id,protocol) VALUES (?,'vless')").run(server);
     const insert = db.prepare(
       "INSERT INTO clients (server_id, name, client_ip, client_public_key, client_private_key, client_uuid) VALUES (?, ?, '', '', '', ?)",
     );

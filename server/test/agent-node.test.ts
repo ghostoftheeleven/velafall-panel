@@ -62,7 +62,7 @@ it('требует адрес для VPN и RustDesk только при пер�
     expect((await prepare(id,plugin)).body).toEqual(created.body);
     expect((await prepare(id,plugin,'other.example.org')).status).toBe(409);
   }
-  expect(db.prepare('SELECT * FROM servers WHERE host_id=?').all(id)).toHaveLength(2);
+  expect(db.prepare('SELECT * FROM server_records WHERE host_id=?').all(id)).toHaveLength(2);
   expect(db.prepare('SELECT * FROM agent_service_bindings WHERE host_id=?').all(id)).toHaveLength(1);
 });
 
@@ -96,7 +96,7 @@ it('отклоняет запросы без HTTPS, сеанса, подтвер
     return true;
   });
   expect((await prepare(id,'sirena')).status).toBe(409);
-  expect(db.prepare('SELECT * FROM servers WHERE host_id=?').all(id)).toEqual([]);
+  expect(db.prepare('SELECT * FROM server_records WHERE host_id=?').all(id)).toEqual([]);
   db.prepare('UPDATE hosts SET revoked_at=? WHERE id=?').run(new Date().toISOString(),id);
   expect((await prepare(id,'sirena')).status).toBe(404);
 });
@@ -112,7 +112,7 @@ it('не присваивает адрес VPN другого хоста и бл
   expect(getServer(first.body.serverId)).toMatchObject({host_id:a,agent_plugin_id:'amneziawg'});
   db.prepare('UPDATE hosts SET agent_updating=1 WHERE id=?').run(b);
   expect((await prepare(b,'sirena')).status).toBe(409);
-  expect(db.prepare('SELECT * FROM servers WHERE host_id=?').all(b)).toEqual([]);
+  expect(db.prepare('SELECT * FROM server_records WHERE host_id=?').all(b)).toEqual([]);
 });
 
 it('повторяет незавершённую первую установку Docker на прежней записи', async () => {

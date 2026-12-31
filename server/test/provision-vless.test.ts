@@ -47,7 +47,7 @@ function insertVlessServer(overrides: Partial<any> = {}): number {
     deployedPort: overrides.deployedPort !== undefined ? overrides.deployedPort : (overrides.port ?? 443),
   });
   db.prepare(`
-    UPDATE servers
+    UPDATE vpn_nodes
     SET protocol = 'vless',
         container_name = ?,
         conf_path = ?,
@@ -61,7 +61,7 @@ function insertVlessServer(overrides: Partial<any> = {}): number {
   );
   if (overrides.realitySni) {
     db.prepare(`
-      UPDATE servers
+      UPDATE vpn_nodes
       SET reality_sni = ?,
           reality_dest = ?,
           reality_short_ids = ?,
@@ -293,7 +293,7 @@ describe('синхронизация VLESS-ноды (doSync)', () => {
   it('если Xray отклонил конфиг, контейнер не перезапускается, а ошибка сохраняется', async () => {
     const serverId = insertVlessServer({ status: 'online', port: 443 });
     insertVlessClient(serverId, { name: 'client-1' });
-    db.prepare('UPDATE servers SET needs_sync = 1 WHERE id = ?').run(serverId);
+    db.prepare('UPDATE vpn_nodes SET needs_sync = 1 WHERE id = ?').run(serverId);
 
     // Отказ проверки так, как его вернул бы ssh: скрипт записи завершился кодом 1, restart в цепочке `&&` не выполнен
     const ssh = stubSsh(() => ({ code: 1, stderr: 'Xray отклонил конфигурацию, работающий контейнер не тронут' }));
@@ -311,7 +311,7 @@ describe('синхронизация VLESS-ноды (doSync)', () => {
 describe('применение параметров VLESS-ноды (doApply)', () => {
   it('применяет изменённые параметры Reality через docker restart', async () => {
     const serverId = insertVlessServer({ status: 'online', port: 443 });
-    db.prepare("UPDATE servers SET needs_apply = 1, reality_sni = 'updated.domain.com' WHERE id = ?").run(serverId);
+    db.prepare("UPDATE vpn_nodes SET needs_apply = 1, reality_sni = 'updated.domain.com' WHERE id = ?").run(serverId);
     vi.spyOn(XrayService, 'generateServerConfig').mockReturnValue('{"sni":"updated.domain.com"}');
 
     const ssh = stubSsh();
@@ -325,7 +325,7 @@ describe('применение параметров VLESS-ноды (doApply)', (
 
   it('при смене порта запускает переустановку ноды', async () => {
     const serverId = insertVlessServer({ status: 'online', port: 8443, deployedPort: 443 });
-    db.prepare('UPDATE servers SET needs_apply = 1 WHERE id = ?').run(serverId);
+    db.prepare('UPDATE vpn_nodes SET needs_apply = 1 WHERE id = ?').run(serverId);
     vi.spyOn(XrayService, 'generateServerConfig').mockReturnValue('{"port":8443}');
 
     const ssh = stubSsh((call) => {

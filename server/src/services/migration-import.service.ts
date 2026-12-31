@@ -175,6 +175,9 @@ async function applyPanelArchive({ manifest, files, store: staged }: ReturnType<
           `Архив создан более новой версией панели (схема БД ${version}, эта сборка понимает ${SCHEMA_VERSION}): обновите панель на этом сервере`
         );
       }
+      // Only after replacing the database may these modules import db/index.
+      const { preflightModules } = await import('../plugins/modules.js');
+      await preflightModules();
       initDatabase();
       const marked = db.prepare("SELECT 1 FROM settings WHERE key='plg_sirena_separate_database' AND value='1'").get();
       if (marked && !staged) throw new MigrationArchiveError('В архиве отсутствует база событий Сирены');

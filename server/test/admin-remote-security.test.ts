@@ -128,11 +128,11 @@ describe('жизненный цикл панели партнёра', () => {
     remote.failWith = 403;
     const revoked = await admin.api(`/api/remote-panels/${id}/sync`, 'POST');
     expect(revoked.body).toMatchObject({ status: 'revoked', last_error: expect.stringContaining('403') });
-    expect(db.prepare('SELECT status FROM servers WHERE id = ?').get(serverId)).toEqual({ status: 'uninstalled' });
+    expect(db.prepare('SELECT status FROM server_records WHERE id = ?').get(serverId)).toEqual({ status: 'uninstalled' });
 
     remote.failWith = undefined;
     expect((await admin.api(`/api/remote-panels/${id}/sync`, 'POST')).body).toMatchObject({ status: 'online', last_error: null });
-    expect(db.prepare('SELECT status FROM servers WHERE id = ?').get(serverId)).toEqual({ status: 'online' });
+    expect(db.prepare('SELECT status FROM server_records WHERE id = ?').get(serverId)).toEqual({ status: 'online' });
   });
 
   it('временная ошибка сети переводит панель в error, не трогая ноды', async () => {
@@ -142,7 +142,7 @@ describe('жизненный цикл панели партнёра', () => {
 
     remote.failWith = 500;
     expect((await admin.api(`/api/remote-panels/${id}/sync`, 'POST')).body.status).toBe('error');
-    expect(db.prepare('SELECT status FROM servers WHERE remote_panel_id = ?').get(id)).toEqual({ status: 'online' });
+    expect(db.prepare('SELECT status FROM server_records WHERE remote_panel_id = ?').get(id)).toEqual({ status: 'online' });
   });
 
   it('нода, которую владелец перестал предоставлять, становится недоступной, а её клиенты сохраняются', async () => {
@@ -162,7 +162,7 @@ describe('жизненный цикл панели партнёра', () => {
     }));
     await FederationClient.requestSync(id);
 
-    expect(db.prepare('SELECT status, last_error FROM servers WHERE id = ?').get(serverId)).toEqual({
+    expect(db.prepare('SELECT status, last_error FROM server_records WHERE id = ?').get(serverId)).toEqual({
       status: 'uninstalled', last_error: expect.stringContaining('больше не предоставляется'),
     });
     expect(db.prepare('SELECT COUNT(*) AS c FROM clients WHERE id = ?').get(client.id)).toEqual({ c: 1 });

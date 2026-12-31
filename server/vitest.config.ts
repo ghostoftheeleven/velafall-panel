@@ -1,6 +1,8 @@
+import { pluginFixtures } from '../scripts/test-modules.mjs';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  plugins: [pluginFixtures('server')],
   test: {
     include: ['test/**/*.test.ts'],
     setupFiles: ['test/setup.ts'],

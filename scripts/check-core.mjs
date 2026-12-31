@@ -14,6 +14,7 @@ for (const part of ['client', 'server']) {
 }
 const temp = mkdtempSync(join(tmpdir(), 'velafall-core-'));
 process.env.VELAFALL_DATA_DIR = temp;
+await import('../build/core/server/dist/features/official.js');
 const { initDatabase, db } = await import('../build/core/server/dist/db/index.js');
 const { AuthService } = await import('../build/core/server/dist/services/auth.service.js');
 const { createPanelApp } = await import('../build/core/server/dist/app.js');
@@ -36,22 +37,28 @@ try {
   assert.equal((await request('/api/health')).status, 'ok');
   assert.equal((await request('/api/servers')).length, 0);
   assert.equal((await request('/api/overview')).services.length, 0);
+  assert.deepEqual(await request('/api/settings'), {public_url:''});
+  const schema = await request('/api/settings/openapi.json');
+  assert(!Object.keys(schema.paths).some(path=>path.startsWith('/api/subscribers')));
+  assert.doesNotMatch(await request('/api/metrics'), /velafall_subscribers/);
   const catalog = await request('/api/plugins');
   assert.deepEqual(catalog.installed_ids, []);
-  for (const id of ['amneziawg','vless-reality','sirena']) {
-    assert.equal(catalog.catalog.find(plugin => plugin.id === id)?.requires_full_build, true);
-    await request('/api/plugins/' + id + '/install', 'POST', {}, 409);
-  }
+  assert.equal(catalog.module, undefined);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM plugin_module_cache').get().n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM plugin_module_legacy').get().n, 0);
   const machine = await request('/api/servers', 'POST',
     { name: 'core', host: 'core.example.org', ssh_password: randomUUID() }, 201);
   assert.equal(machine.protocol, null);
   assert.equal(machine.has_ssh_password, true);
   assert.equal(machine.ssh_password, undefined);
   const row = db.prepare('SELECT * FROM servers WHERE id=?').get(machine.id);
-  for (const key of ['server_private_key', 'server_public_key', 'preshared_key', 'deployed_port']) assert.equal(row[key], null);
-  assert.equal(row.awg_port, 0);
-  assert.equal(row.container_name, '');
+  for (const key of ['protocol','server_private_key','server_public_key','preshared_key','deployed_port','container_name','agent_plugin_id','awg_port','reality_sni']) {
+    assert(!Object.hasOwn(row,key),key);
+  }
+  assert.equal(db.prepare('SELECT count(*) AS n FROM vpn_profiles').get().n, 0);
+  await request('/api/servers', 'POST',{name:'No provider',host:'test.invalid',protocol:'awg',ssh_password:randomUUID()},409);
   const path = '/api/servers/' + machine.id;
+  await request(path, 'PUT', {awg_port: 51000}, 409);
   assert.equal((await request(path, 'PUT', { name: 'renamed' })).name, 'renamed');
   assert.deepEqual((await request(path + '/tags', 'PUT', { tags: ['core'] })).tags, ['core']);
   assert.deepEqual((await request(path + '/metrics')).points, []);

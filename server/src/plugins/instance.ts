@@ -45,6 +45,8 @@ export class PluginInstance {
     await Promise.all(this.retiring);
   }
 
+  legacyModule = false;
+  modulePackage?: Awaited<ReturnType<typeof import('./modules.js').prepareModule>>;
   readonly router = express.Router();
   readonly formatters = new Map<string, SubscriptionFormatterFn>();
   readonly nodeTeardowns: NodeTeardownHandler[] = [];

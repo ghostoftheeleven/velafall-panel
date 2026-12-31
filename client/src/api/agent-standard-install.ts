@@ -1,3 +1,4 @@
+import { profile as active } from '#profile/index';
 import { workerProfile } from '#profile/workers';
 import { getToken } from './client';
 import { pluginsApi } from './plugins';
@@ -5,7 +6,7 @@ import { serversApi } from './servers';
 
 // Same authenticated protocol as InstallLogsModal. Losing this socket does not
 // cancel provisioning, so never retry start_install on a new connection.
-function installVpn(serverId: number, name: string): Promise<string> {
+function installProfile(serverId: number, name: string): Promise<string> {
   const token = getToken();
   if (!token) throw new Error('Войдите в панель заново');
   if (window.location.protocol !== 'https:') throw new Error('Откройте панель по HTTPS');
@@ -56,12 +57,11 @@ export async function installStandard(pluginId: string, serverId: number, values
 
   if (profile?.installer !== 'protocol') throw new Error('Неизвестный плагин');
   const server = await serversApi.getServer(serverId);
-  const awg = profile.protocol === 'awg';
   if (!server.agent_managed || server.protocol !== profile.protocol) {
     throw new Error('Проверьте привязку плагина к агенту');
   }
   if (server.deployed_port || (server.status !== 'uninstalled' && server.status !== 'error')) {
     throw new Error('Установка уже выполняется или завершена. Откройте плагин для управления.');
   }
-  return installVpn(serverId, awg ? 'AmneziaWG' : 'VLESS Reality');
+  return installProfile(serverId, active.extensionFor?.(pluginId)?.name ?? pluginId);
 }

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -43,7 +44,7 @@ describe.skipIf(!enabled)('Исполнители VPN внутри изолир�
     ['vless', 'vless-reality', 'dementia-xray', '/opt/dementia-xray'],
   ] as const) {
     it(plugin + ' — установка, синхронизация, применение и опрос', async () => {
-      const worker = readFileSync(new URL('../node_modules/@velafall/plugin-extensions/plugins/' + plugin + '/worker.sh', import.meta.url), 'utf8');
+      const worker = readFileSync(join(process.env.VELAFALL_TEST_PLUGINS!, 'plugins', plugin, 'worker.sh'), 'utf8');
       expect(createHash('sha256').update(worker).digest('hex')).toBe(workers[plugin].sha256);
       const file = '/tmp/worker-' + randomUUID() + '.sh';
       await run(`! docker container inspect ${container} >/dev/null 2>&1`);
@@ -54,7 +55,7 @@ describe.skipIf(!enabled)('Исполнители VPN внутри изолир�
           getDefaultRealityTargets: () => ['example.com'],
         });
         const id = insertServer({ status: 'uninstalled', deployedPort: null, sshPassword: null, awgPort: 55237 });
-        db.prepare('UPDATE servers SET protocol=?,agent_plugin_id=? WHERE id=?').run(protocol,plugin,id);
+        db.prepare('UPDATE vpn_nodes SET protocol=?,agent_plugin_id=? WHERE id=?').run(protocol,plugin,id);
         const ssh = vi.spyOn(SshService,'executeCommand').mockRejectedValue(new Error('Unexpected SSH fallback'));
         const task = vi.spyOn(tasks, 'pluginTask').mockImplementation(async (server, name, operation, payload) => {
           expect(server.id).toBe(id);

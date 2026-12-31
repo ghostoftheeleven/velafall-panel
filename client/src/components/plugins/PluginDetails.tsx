@@ -81,6 +81,9 @@ export function PluginDetails({ selected, readOnly, onOpenPlugin, closeDetails, 
               )}
             </div>
             <p className="text-sm text-muted">{selected.short_description}</p>
+            {selected.module_unavailable && <p role="alert" className="text-sm text-warn">
+              Не удалось загрузить файлы плагина. Проверьте доступ к каталогу и повторите установку. Сохранённые профили остаются в базе.
+            </p>}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-faint pt-0.5">
               <span>Автор: <span className="text-muted">{selected.author}</span></span>
               <span>·</span>
@@ -94,8 +97,7 @@ export function PluginDetails({ selected, readOnly, onOpenPlugin, closeDetails, 
           </div>
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            {selected.requires_full_build && <span className="text-xs text-warn">Нужна полная сборка панели</span>}
-            {!selected.requires_full_build && selected.installed && onOpenPlugin && (
+            {selected.installed && !selected.module_unavailable && onOpenPlugin && (
               <button
                 type="button"
                 data-guest-ok
@@ -106,7 +108,7 @@ export function PluginDetails({ selected, readOnly, onOpenPlugin, closeDetails, 
                 <span>Открыть меню</span>
               </button>
             )}
-            {!readOnly && !selected.requires_full_build && (
+            {!readOnly && (
               !selected.installed ? (
                 <button
                   type="button"
@@ -119,7 +121,7 @@ export function PluginDetails({ selected, readOnly, onOpenPlugin, closeDetails, 
                 </button>
               ) : (
                 <>
-                  {selected.update_available && (
+                  {(selected.update_available || (selected.module_unavailable && selected.installed_version === selected.version)) && (
                     <button
                       type="button"
                       disabled={isBusy}
@@ -127,7 +129,7 @@ export function PluginDetails({ selected, readOnly, onOpenPlugin, closeDetails, 
                       className="inline-flex items-center gap-1.5 bg-brand text-on-accent font-semibold text-xs px-4 py-2 rounded-lg btn-press disabled:opacity-50"
                     >
                       <ArrowUpCircle className="w-3.5 h-3.5" />
-                      <span>{isBusy ? 'Обновление…' : `Обновить до v${selected.version}`}</span>
+                      <span>{isBusy ? 'Обновление…' : selected.update_available ? `Обновить до v${selected.version}` : 'Восстановить файлы'}</span>
                     </button>
                   )}
                   <button

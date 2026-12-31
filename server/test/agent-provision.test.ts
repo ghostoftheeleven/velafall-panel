@@ -20,7 +20,7 @@ for (const [protocol, plugin] of [['awg','amneziawg'], ['vless','vless-reality']
       getDefaultRealityTargets: () => ['example.com'],
     });
     const id = insertServer({ status:'uninstalled', deployedPort:null, sshPassword:null });
-    db.prepare('UPDATE servers SET protocol=?,agent_plugin_id=? WHERE id=?').run(protocol,plugin,id);
+    db.prepare('UPDATE vpn_nodes SET protocol=?,agent_plugin_id=? WHERE id=?').run(protocol,plugin,id);
     const ssh = vi.spyOn(SshService, 'executeCommand').mockRejectedValue(new Error('SSH disconnected'));
     const task = vi.spyOn(tasks, 'pluginTask').mockImplementation(async (_server, _id, operation) => ({
       code: 0, stdout: operation === 'install' ? '---DEMENTIA_OK---' : '', stderr: '',

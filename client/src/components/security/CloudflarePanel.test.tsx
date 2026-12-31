@@ -119,7 +119,7 @@ describe('единая карточка «Домен и HTTPS» и Cloudflare', 
     );
 
     await screen.findByText(/Токен Cloudflare сохранён/);
-    expect(screen.getByText(/VPN продолжит работать напрямую/)).toBeInTheDocument();
+    expect(screen.getByText(/Для прямого доступа к другим сервисам/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText(/Проксировать панель через Cloudflare/));
     expect(screen.getByText(/Full \(strict\)/)).toBeInTheDocument();

@@ -1,3 +1,4 @@
+import { features } from '../features/index.js';
 import { Router } from 'express';
 import { db, getSetting } from '../db/index.js';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
@@ -46,11 +47,9 @@ metricsRouter.get('/', (req: AuthenticatedRequest, res) => {
       [{ file: 'main' }, stats.db_size_bytes ?? 0],
       [{ file: 'wal' }, stats.wal_size_bytes ?? 0],
     ]),
-    metric('velafall_servers', 'VPN-ноды по состоянию развёртывания', 'gauge',
-      grouped('SELECT status AS label, COUNT(*) AS count FROM servers GROUP BY status').map(({ label, count }) => [{ status: label }, count])),
-    metric('velafall_subscribers', 'Подписчики по состоянию', 'gauge',
-      grouped(`SELECT CASE WHEN archived != 0 THEN 'archived' WHEN suspended != 0 THEN 'suspended' ELSE 'active' END AS label,
-        COUNT(*) AS count FROM subscribers GROUP BY label`).map(({ label, count }) => [{ state: label }, count])),
+    metric('velafall_servers', 'Состояние машин и активных профилей', 'gauge',
+      grouped('SELECT CASE WHEN protocol=\'\' THEN monitor_status ELSE status END AS label, COUNT(*) AS count FROM server_records GROUP BY label').map(({ label, count }) => [{ status: label }, count])),
+    ...(features.gauges?.() ?? []).map(item => metric(item.name,item.help,'gauge',item.samples)),
     metric('velafall_uptime_monitors', 'Включённые мониторы Uptime по состоянию', 'gauge',
       grouped("SELECT COALESCE(status, 'pending') AS label, COUNT(*) AS count FROM uptime_monitors WHERE enabled = 1 GROUP BY label")
         .map(({ label, count }) => [{ status: label }, count])),

@@ -75,7 +75,20 @@ export interface DockerServiceSpec {
   output?: DockerOutputSpec[];
 }
 
+/** Separately published, immutable shared code. No source tree or compiler is required. */
+export interface PluginModuleSpec {
+  id: string;
+  version: string;
+  abi: 1;
+  server_url: string;
+  server_sha256: string;
+  client_url: string;
+  client_sha256: string;
+}
+
 export interface PluginRuntimeSpec {
+  module?: PluginModuleSpec;
+  worker?: { commit: string; sha256: string; abi: 1 };
   /** HTTPS-ссылка на серверный ESM-модуль (server.mjs) */
   server_url?: string;
   /** SHA-256 хэш server.mjs в hex (обязателен при server_url) */

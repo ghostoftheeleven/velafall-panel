@@ -22,8 +22,8 @@ const key = (server: number | null, plugin: string) => (server ?? 0) + ':' + plu
 export function serviceInventory(now = Date.now(), serverId?: number) {
   const installed = activePlugins();
   const machines = (serverId === undefined
-    ? db.prepare('SELECT * FROM servers ORDER BY id').all()
-    : db.prepare('SELECT * FROM servers WHERE id=?').all(serverId)) as unknown as ServerRow[];
+    ? db.prepare('SELECT * FROM server_records ORDER BY id').all()
+    : db.prepare('SELECT * FROM server_records WHERE id=?').all(serverId)) as unknown as ServerRow[];
   const byId = new Map(machines.map(row => [row.id, row]));
   const bindings = new Set(db.prepare('SELECT server_id,plugin_id FROM agent_service_bindings').all()
     .map(item => key(Number(item.server_id), String(item.plugin_id))));

@@ -56,8 +56,7 @@ export interface PanelSettings {
   public_url: string;
   /** База ссылок подписок (резервный домен), пусто — от public_url */
   subscription_url?: string;
-  client_dns: string;
-  client_mtu: number;
+  [key: string]: unknown;
 }
 
 /** Перенос панели на другой сервер (GET /api/migration/status) */

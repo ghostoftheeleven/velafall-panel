@@ -119,7 +119,7 @@ describe('API запасных портов', () => {
   });
 
   it('неустановленная нода: список сохраняется без SSH и в подписку не попадает', async () => {
-    const id = (await admin.api('/api/servers', 'POST', { name: 'New', host: 'ports-new.example.com', ssh_password: 'x-secret-pass' })).body.id;
+    const id = (await admin.api('/api/servers', 'POST', { protocol: 'awg', name: 'New', host: 'ports-new.example.com', ssh_password: 'x-secret-pass' })).body.id;
     const ssh = stubSsh();
     const res = await admin.api(`/api/servers/${id}/extra-ports`, 'PUT', { ports: ['443', 53] });
     expect(res.status).toBe(200);
@@ -152,7 +152,7 @@ describe('API запасных портов', () => {
     expect(clash['proxy-groups'][1].proxies).toEqual(['Берлин', 'Берлин · порт 443', 'Берлин · порт 5353']);
 
     // Правила на ноде больше не подтверждены — подписка запасные порты не раздаёт
-    db.prepare('UPDATE servers SET extra_ports_hash = NULL WHERE id = ?').run(id);
+    db.prepare('UPDATE vpn_nodes SET extra_ports_hash = NULL WHERE id = ?').run(id);
     const without = await (await env.request(`/sub/${subscriber.token}?format=json`)).json();
     expect(without.servers.map((s: any) => s.name)).toEqual(['Берлин']);
   });
@@ -249,7 +249,7 @@ describe('жизненный цикл', () => {
     vi.restoreAllMocks();
     ExtraPortsService.resetHealthTimers();
     // Сверка обходит все ноды с запасными портами — оставляем только эту
-    db.prepare('UPDATE servers SET extra_ports = NULL, extra_ports_hash = NULL WHERE id != ?').run(id);
+    db.prepare('UPDATE vpn_nodes SET extra_ports = NULL, extra_ports_hash = NULL WHERE id != ?').run(id);
 
     // Правила на месте — отметка остаётся
     let ssh = stubSsh(nodeResponder({ rules: 2 }));
@@ -273,12 +273,12 @@ describe('жизненный цикл', () => {
     vi.restoreAllMocks();
 
     // Применение не удаётся: одна попытка, затем пауза
-    db.prepare('UPDATE servers SET extra_ports_hash = NULL WHERE id = ?').run(id);
+    db.prepare('UPDATE vpn_nodes SET extra_ports_hash = NULL WHERE id = ?').run(id);
     ssh = stubSsh(nodeResponder({ fail: true }));
     await ExtraPortsService.checkAll();
     await ExtraPortsService.checkAll();
     expect(ssh.calls).toHaveLength(1);
     expect(getServer(id).extra_ports_error).toContain('Permission denied');
-    db.prepare('UPDATE servers SET extra_ports = NULL, extra_ports_hash = NULL WHERE id = ?').run(id);
+    db.prepare('UPDATE vpn_nodes SET extra_ports = NULL, extra_ports_hash = NULL WHERE id = ?').run(id);
   });
 });

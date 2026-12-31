@@ -1,5 +1,8 @@
-// No local executor profiles are shipped in the core distribution.
-const profiles = new Map<string, { installer: string; input: string; protocol?: string }>();
-export function workerProfile(id: string) { return profiles.get(id); }
+import contract from '../../../../server/src/features/worker-contract.json';
 
-export const workerManagement = false;
+const profiles: Record<string, { installer: string; input: string; protocol?: string }> = contract.profiles;
+
+export function workerProfile(id: string) {
+  return Object.hasOwn(profiles, id) ? profiles[id] : undefined;
+}
+export const workerManagement = true;

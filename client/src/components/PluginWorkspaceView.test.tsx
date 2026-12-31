@@ -49,6 +49,7 @@ vi.mock('../api', () => ({
     updateServerPlugin: vi.fn(),
     removeServerPlugin: vi.fn(),
     getSubscriptionSettings: vi.fn(),
+    getSettings: vi.fn().mockResolvedValue({public_url:'',client_dns:'1.1.1.1',client_mtu:1280}),
     updateSubscriptionSettings: vi.fn(),
     refreshDirectCountries: vi.fn(),
     updateServer: vi.fn(),
@@ -166,6 +167,8 @@ describe('PluginWorkspaceView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Оформление подписки' }));
     const titleInput = await screen.findByPlaceholderText('{user}');
+    const dns = await screen.findByLabelText('DNS для клиентов');
+    fireEvent.change(dns, {target:{value:'9.9.9.9'}});
     fireEvent.change(titleInput, { target: { value: 'Черновик {user}' } });
     expect(titleInput).toHaveValue('Черновик {user}');
 
@@ -175,6 +178,7 @@ describe('PluginWorkspaceView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Оформление подписки' }));
     expect(await screen.findByPlaceholderText('{user}')).toHaveValue('Черновик {user}');
     expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('DNS для клиентов')).toHaveValue('9.9.9.9');
   });
 });
 

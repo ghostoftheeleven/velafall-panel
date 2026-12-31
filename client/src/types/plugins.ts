@@ -77,8 +77,8 @@ export interface CatalogPluginItem {
   installed_sdk_version?: number;
   installed_permissions?: PluginPermission[];
   update_available: boolean;
+  module_unavailable?: boolean;
   has_client_bundle?: boolean;
-  requires_full_build?: boolean;
   menu?: CatalogPluginMenuItem[];
 }
 
@@ -93,7 +93,15 @@ export interface PluginRepoInfo {
   last_error: string | null;
 }
 
+export interface ClientModuleDescriptor {
+  id: string;
+  version: string;
+  digest: string;
+  owners: string[];
+}
+
 export interface PluginsOverview {
+  module?: ClientModuleDescriptor;
   catalog: CatalogPluginItem[];
   repos: PluginRepoInfo[];
   installed_ids: string[];

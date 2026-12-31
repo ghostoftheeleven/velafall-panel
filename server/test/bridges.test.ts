@@ -137,7 +137,7 @@ describe('проверка сертификата Reality', () => {
     bridgeSsh();
     const probe = vi.spyOn(realityCheck, 'checkRealityCertificate').mockResolvedValue(false);
     const server = insertServer({ name: 'Reality exit', awgPort: 443 });
-    db.prepare("UPDATE servers SET protocol = 'vless', reality_sni = 'mask.example' WHERE id = ?").run(server);
+    db.prepare("UPDATE vpn_nodes SET protocol = 'vless', reality_sni = 'mask.example' WHERE id = ?").run(server);
     const result = await api('/api/bridges', 'POST', {
       name: 'Reality entrance', host: 'bridge.example', country: 'nz', ssh_password: 'secret',
       links: [{ server_id: server }],
@@ -259,7 +259,7 @@ describe('каскад XHTTP', () => {
   it('заменяет DNAT без смены порта, ограничивает назначение и скрывает ключи от API', async () => {
     const ssh = bridgeSsh();
     const { server, bridge, endpoint } = await setup();
-    db.prepare('UPDATE servers SET stub_port = 30881 WHERE id = ?').run(server);
+    db.prepare('UPDATE vpn_nodes SET stub_port = 30881 WHERE id = ?').run(server);
     expect((await api(endpoint, 'PUT', { port: '8443' })).status).toBe(400);
     expect((await api(endpoint, 'PUT', { port: 22 })).status).toBe(409);
     const result = await api(endpoint, 'PUT', { port: 8443 });
@@ -313,7 +313,7 @@ describe('каскад XHTTP', () => {
     const { server, bridge, endpoint } = await setup();
     const host = (db.prepare('SELECT host FROM servers WHERE id = ?').get(server) as { host: string }).host;
     const sibling = insertServer({ name: 'Neighbour', host, awgPort: 52399 });
-    db.prepare('UPDATE servers SET stub_port = 2053, extra_ports = ? WHERE id = ?').run(JSON.stringify([2083]), sibling);
+    db.prepare('UPDATE vpn_nodes SET stub_port = 2053, extra_ports = ? WHERE id = ?').run(JSON.stringify([2083]), sibling);
     fixtures.push({ bridge: 0, server: sibling });
     const result = await api(endpoint, 'PUT', { port: 'auto' });
     expect(result.status).toBe(200);
@@ -608,7 +608,7 @@ esac`);
   });
 
   describe.skipIf(!POSIX)('скрипт зависимостей каскада на мосту' + POSIX_ONLY, () => {
-    const script = fs.readFileSync(path.join(import.meta.dirname, '../src/scripts/deploy-bridge.sh'), 'utf8');
+    const script = fs.readFileSync(path.join(process.env.VELAFALL_TEST_PLUGINS!, 'shared/vpn/scripts/deploy-bridge.sh'), 'utf8');
     const start = script.indexOf('# Каждая команда с явным');
     const end = script.indexOf('if [[ "${1:-}" == --cascade-dependencies');
     const functions = script.slice(start, end);
@@ -803,7 +803,7 @@ describe('API мостов', () => {
 
   it('фоновый опрос: изменился порт ноды — правила применяются заново; правила пропали с моста — тоже', async () => {
     let ssh = bridgeSsh();
-    db.prepare('UPDATE servers SET awg_port = 51999 WHERE id = ?').run(nodeB);
+    db.prepare('UPDATE vpn_nodes SET awg_port = 51999 WHERE id = ?').run(nodeB);
     await BridgeService.checkAll();
     const apply = ssh.calls.find((c) => c.command.includes('rules.sh.new'))!;
     const varB = /(TARGET_IP_\d+)=\$\(resolve '203\.0\.113\.11'\)/.exec(apply.input!)?.[1];
@@ -947,13 +947,13 @@ describe('кому нужен мост', () => {
   });
 
   it('нода недоступна панели — мост не включается (он не поможет)', () => {
-    db.prepare("UPDATE servers SET status = 'offline' WHERE id = ?").run(node);
+    db.prepare("UPDATE vpn_nodes SET status = 'offline' WHERE id = ?").run(node);
     setProbe(0, 2);
     const before = state();
     BridgeService.evaluate(true);
     BridgeService.evaluate(true);
     expect(state()).toEqual(before);
-    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(node);
+    db.prepare("UPDATE vpn_nodes SET status = 'online' WHERE id = ?").run(node);
     db.prepare('DELETE FROM bridge_state').run();
     db.prepare('DELETE FROM probe_results WHERE server_id = ?').run(node);
   });
@@ -1103,7 +1103,7 @@ describe('мост в подписке', () => {
   });
 
   it('сквозная проверка пересылки: ответ заглушки ноды через мост с её меткой — исправен, иначе мост не выдаётся', async () => {
-    db.prepare("UPDATE servers SET stub_port = 34567, stub_token = 'tok123' WHERE id = ?").run(node);
+    db.prepare("UPDATE vpn_nodes SET stub_port = 34567, stub_token = 'tok123' WHERE id = ?").run(node);
     const requested: string[] = [];
     let body = '<html><!-- tok123 --></html>';
     vi.stubGlobal('fetch', async (input: any) => {

@@ -11,7 +11,7 @@ let panel: PanelProcess;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 beforeAll(async () => {
-  panel = await startPanel();
+  panel = await startPanel({}, true);
 }, 60000);
 
 afterAll(async () => {

@@ -96,7 +96,7 @@ beforeAll(async () => {
   ({ api } = createAdminApi(env, 'gpadmin', 'GpAdminPass-1'));
   ProbeService.pollDelayMs = 0;
   ProbeService.pollTotalMs = 150;
-  db.exec("UPDATE servers SET status = 'uninstalled'");
+  db.exec("UPDATE vpn_nodes SET status = 'uninstalled'");
   serverId = insertServer({ name: 'Frankfurt', host: '203.0.113.9' });
 });
 
@@ -222,7 +222,7 @@ describe('Globalping — второй источник проверки из с�
     // Ноды проверяются параллельно: до отметки о лимите запрос успевает уйти не больше чем от каждой из них, по одной стране
     expect(gp.calls.filter((c) => c === 'POST /v1/measurements').length).toBeLessThanOrEqual(2);
     expect(getSetting('probe_error')!.match(/исчерпан лимит/g)).toHaveLength(1);
-    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE host = '203.0.113.10'").run();
+    db.prepare("UPDATE vpn_nodes SET status = 'uninstalled' WHERE host = '203.0.113.10'").run();
   });
 
   it('Globalping недоступен — проверка идёт через check-host.net, это отмечается', async () => {
@@ -273,12 +273,12 @@ describe('Globalping — второй источник проверки из с�
       // Первая нода (serverId) уже имеет stub_port: 33333
       // Вторая подходящая нода
       const s2 = insertServer({ name: 'SecondAWG', host: '198.51.100.2', protocol: 'awg' });
-      db.prepare('UPDATE servers SET stub_port = 44444 WHERE id = ?').run(s2);
+      db.prepare('UPDATE vpn_nodes SET stub_port = 44444 WHERE id = ?').run(s2);
 
       // Исключённые ноды:
       // 1. uninstalled
       const sUninstalled = insertServer({ name: 'Uninstalled', host: '198.51.100.3', protocol: 'awg' });
-      db.prepare("UPDATE servers SET stub_port = 44444, status = 'uninstalled' WHERE id = ?").run(sUninstalled);
+      db.prepare("UPDATE vpn_nodes SET stub_port = 44444, status = 'uninstalled' WHERE id = ?").run(sUninstalled);
 
       // 2. Без stub_port (только probe_port)
       const sNoStub = insertServer({ name: 'NoStub', host: '198.51.100.4', protocol: 'awg', probePort: 8080 });
@@ -287,15 +287,15 @@ describe('Globalping — второй источник проверки из с�
       const rp = db.prepare("INSERT INTO remote_panels (name, base_url, token, status) VALUES ('TestPanel', 'https://example.com', 'tok123', 'active')").run();
       const rpId = Number(rp.lastInsertRowid);
       const sPartner = insertServer({ name: 'Partner', host: '198.51.100.5', protocol: 'awg' });
-      db.prepare('UPDATE servers SET stub_port = 44444, remote_panel_id = ? WHERE id = ?').run(rpId, sPartner);
+      db.prepare('UPDATE vpn_nodes SET stub_port = 44444, remote_panel_id = ? WHERE id = ?').run(rpId, sPartner);
 
       // 4. VLESS нода
       const sVless = insertServer({ name: 'Vless', host: '198.51.100.6' });
-      db.prepare("UPDATE servers SET stub_port = 44444, protocol = 'vless' WHERE id = ?").run(sVless);
+      db.prepare("UPDATE vpn_nodes SET stub_port = 44444, protocol = 'vless' WHERE id = ?").run(sVless);
 
       // 5. IPv6 нода
       const sIpv6 = insertServer({ name: 'Ipv6AWG', host: '2001:db8::1', protocol: 'awg' });
-      db.prepare('UPDATE servers SET stub_port = 44444 WHERE id = ?').run(sIpv6);
+      db.prepare('UPDATE vpn_nodes SET stub_port = 44444 WHERE id = ?').run(sIpv6);
 
       // Проверка через PUT
       const putRes = await api('/api/probes', 'PUT', {

@@ -1,4 +1,4 @@
-import { features } from './features/index.js';
+import { moduleRoutes, moduleSource } from './plugins/modules.js';
 import type { TLSSocket } from 'node:tls';
 import express from 'express';
 import type { Request } from 'express';
@@ -56,7 +56,7 @@ export function createPanelApp(clientDist?: string, httpsActive = () => SslServi
 
   // Public Subscription Endpoint — доступен и по HTTP, чтобы выданные ранее ссылки не ломались после включения HTTPS.
   // У перенесённой на другой сервер панели ссылки перенаправляются на новый адрес
-  features.publicRoutes?.(app);
+  app.use(moduleRoutes('publicRoutes'));
 
   // При включённом HTTPS остальные запросы по обычному HTTP перенаправляются на HTTPS
   app.use((req, res, next) => {
@@ -102,7 +102,7 @@ export function createPanelApp(clientDist?: string, httpsActive = () => SslServi
   });
 
   // API для панелей партнёров (авторизация по партнёрскому токену, только HTTPS)
-  features.partnerRoutes?.(app);
+  app.use(moduleRoutes('partnerRoutes'));
 
   // Authentication routes (login, me, logout, change-password)
   app.use('/api/auth', authRouter);
@@ -111,6 +111,13 @@ export function createPanelApp(clientDist?: string, httpsActive = () => SslServi
   app.use('/api/migration', migrationRouter);
 
   // Клиентские ESM-бандлы установленных плагинов (same-origin для CSP, проверены SHA-256)
+  app.get('/plugin-modules/:hash', (req, res) => {
+    const source = moduleSource(String(req.params.hash));
+    if (!source) return res.sendStatus(404);
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('application/javascript; charset=utf-8').send(source);
+  });
+
   app.get('/plugin-assets/:id/client.mjs', (req, res) => {
     const filePath = PluginRuntime.getClientBundlePath(String(req.params.id));
     if (!filePath) return res.status(404).type('text/plain').send('Plugin client bundle not found');
@@ -137,7 +144,7 @@ export function createPanelApp(clientDist?: string, httpsActive = () => SslServi
   protectedApi.use('/version', versionRouter);
   protectedApi.use('/plugins', pluginsRouter);
   protectedApi.use('/p', PluginRuntime.router());
-  features.routes?.(protectedApi);
+  protectedApi.use(moduleRoutes('routes'));
   app.use('/api', protectedApi);
 
   // Unknown API routes must not fall through to the SPA

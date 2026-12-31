@@ -18,7 +18,7 @@ const checkout = process.env.OFFICIAL_CATALOG_FILE
   ? path.dirname(process.env.OFFICIAL_CATALOG_FILE)
   : fileURLToPath(new URL('../../../dementia-plugins/', import.meta.url));
 const current = !!process.env.OFFICIAL_CATALOG_FILE || fs.existsSync(path.join(checkout,'plugins/sirena/server.mjs'));
-const root = current ? checkout : fileURLToPath(new URL('../node_modules/@velafall/plugin-extensions/', import.meta.url));
+const root = current ? checkout : process.env.VELAFALL_TEST_PLUGINS!;
 const catalog: PluginCatalogDocument = current ? OFFICIAL_CATALOG : JSON.parse(fs.readFileSync(path.join(root,'catalog.json'),'utf8'));
 const plugin = catalog.plugins.find(p => p.id === 'sirena')!;
 const version = plugin.version;

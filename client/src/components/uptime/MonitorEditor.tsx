@@ -97,7 +97,7 @@ export function MonitorEditor({ draft, onClose, onSaved }: Props) {
           </div>
           <Field id="uptime-component-group" label="Группа на статус-странице" maxLength={64}
             value={form.component_group ?? ''} onChange={e => setForm({ ...form, component_group: e.target.value })}
-            placeholder="Например: VPN-ноды" />
+            placeholder="Например, сайты клиентов" />
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className={tcp ? 'sm:col-span-2' : 'sm:col-span-3'}>
               <Field id="uptime-target" label={http ? 'URL' : tcp ? 'Хост или IP' : 'Домен'} mono required

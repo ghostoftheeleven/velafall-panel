@@ -43,7 +43,7 @@ export function normalizeServerTags(input: unknown): string[] {
 }
 
 export function getServerOr404(id: number): ServerRow {
-  const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(id) as ServerRow | undefined;
+  const server = db.prepare('SELECT * FROM server_records WHERE id = ?').get(id) as ServerRow | undefined;
   if (!server) throw new HttpError(404, 'Сервер не найден');
   return server;
 }

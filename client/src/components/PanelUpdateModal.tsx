@@ -195,7 +195,7 @@ export const PanelUpdateModal: React.FC<PanelUpdateModalProps> = ({ info, onClos
               <CheckCircle2 className="w-5 h-5 text-ok shrink-0" />
               <div className="text-xs text-ink space-y-2">
                 <div className="font-medium text-ink">Панель обновлена до {status.current}</div>
-                <div>Данные, ноды, клиенты и подписки сохранены. Страница перезагрузится, чтобы загрузить новый интерфейс.</div>
+                <div>Страница перезагрузится, чтобы открыть новую версию интерфейса.</div>
                 <button
                   onClick={() => window.location.reload()}
                   className="px-3 py-1.5 rounded-lg bg-brand text-on-accent font-semibold hover:bg-brand transition btn-press hover:text-on-accent"
@@ -255,9 +255,9 @@ export const PanelUpdateModal: React.FC<PanelUpdateModalProps> = ({ info, onClos
             {confirm ? (
               <>
                 <div className="text-xs text-muted">
-                  Панель будет недоступна 1–3 минуты. Логин, пароль, ноды, клиенты, подписки и настройки сохранятся; перед
-                  обновлением делается резервная копия БД, а если новая версия не запустится — панель вернётся на {info.current}.
-                  VPN у пользователей не прерывается: ноды работают независимо от панели.
+                  Во время обновления панель будет недоступна. Перед запуском установщик создаст резервную копию базы.
+                  Если новая версия не запустится, установщик попытается восстановить {info.current}.
+                  Сервисы на удалённых машинах работают независимо.
                 </div>
                 <div className="flex justify-end gap-2">
                   <button

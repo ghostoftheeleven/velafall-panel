@@ -37,7 +37,7 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
   let clientId: number;
   let uuid: string;
 
-  const server = () => m.db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as any;
+  const server = () => m.db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as any;
   const ssh = (command: string, input?: string) =>
     m.SshService.executeCommand(m.ProvisionService.getCredentials(server()), command, { timeoutMs: 120000, input });
   const nodeConfig = async () => JSON.parse((await ssh('cat /opt/dementia-xray/config.json')).stdout);
@@ -117,7 +117,7 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
       name: 'Docker VLESS', host: '127.0.0.1', status: 'uninstalled', deployedPort: null, sshPassword: 'rootpass123', awgPort: 443,
     });
     const columns = { ...m.vlessParamsToColumns(m.generateVlessParams()), protocol: 'vless', container_name: 'dementia-xray', conf_path: '/opt/dementia-xray/config.json' };
-    m.db.prepare(`UPDATE servers SET ssh_port = ?, preshared_key = NULL, ${Object.keys(columns).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`)
+    m.db.prepare(`UPDATE vpn_nodes SET ssh_port = ?, preshared_key = NULL, ${Object.keys(columns).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`)
       .run(SSH_PORT, ...Object.values(columns), serverId);
     const client = helpers.insertClient(serverId, { name: 'vless-real' });
     clientId = client.id;
@@ -171,7 +171,7 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
 
   it('переход на XHTTP: применение перезапускает Xray, клиент подключается по XHTTP', async () => {
     m.ProvisionService.noteAppliedBaseline(server());
-    m.db.prepare("UPDATE servers SET xray_transport = 'xhttp', xhttp_mode = 'auto' WHERE id = ?").run(serverId);
+    m.db.prepare("UPDATE vpn_nodes SET xray_transport = 'xhttp', xhttp_mode = 'auto' WHERE id = ?").run(serverId);
     const result = await m.ProvisionService.requestApply(serverId);
     expect(result).toEqual({ success: true });
     const inbound = (await nodeConfig()).inbounds.find((i: any) => i.tag === 'vless-in');
@@ -196,7 +196,7 @@ describe.skipIf(!dockerNodeAvailable)('Нода VLESS на реальном Dock
     const cert = await generate([{ name: 'commonName', value: 'vpn.example.com' }], {
       keySize: 2048, days: 90, extensions: [{ name: 'subjectAltName', altNames: [{ type: 2, value: 'vpn.example.com' }] }],
     } as any);
-    m.db.prepare(`UPDATE servers SET cdn_enabled = 1, cdn_domain = 'vpn.example.com', cdn_port = 8443, cdn_cert = ?, cdn_key = ?
+    m.db.prepare(`UPDATE vpn_nodes SET cdn_enabled = 1, cdn_domain = 'vpn.example.com', cdn_port = 8443, cdn_cert = ?, cdn_key = ?
       WHERE id = ?`).run(cert.cert, m.encryptSecret(cert.private), serverId);
     // Включение входа — переустановка: открывает второй порт в фаерволе
     const result = await m.ProvisionService.requestReinstall(serverId);

@@ -64,10 +64,12 @@ describe.skipIf(!dockerNodeAvailable)('Партнёрский доступ: по
   beforeAll(async () => {
     [owner, receiver] = await Promise.all([startPanel({ ALLOW_INSECURE_FEDERATION: '1' }), startPanel({ ALLOW_INSECURE_FEDERATION: '1' })]);
     // Панель-владелец разворачивает AWG-ноду через внешний runtime-плагин amneziawg из официального каталога
-    const synced = await owner.api('/api/plugins/repos/official/sync', 'POST');
-    expect(synced.status).toBe(200);
-    const installed = await owner.api('/api/plugins/amneziawg/install', 'POST');
-    expect(installed.status).toBe(200);
+    for (const panel of [owner,receiver]) {
+      const synced = await panel.api('/api/plugins/repos/official/sync', 'POST');
+      expect(synced.status).toBe(200);
+      const installed = await panel.api('/api/plugins/amneziawg/install', 'POST');
+      expect(installed.status).toBe(200);
+    }
   }, 120000);
 
   afterAll(async () => {

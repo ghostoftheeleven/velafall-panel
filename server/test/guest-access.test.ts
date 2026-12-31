@@ -57,7 +57,7 @@ describe('Гостевой доступ (только просмотр)', () => 
       name: 'Гостевая нода', host: '203.0.113.77', ssh_port: 22, ssh_password: 'ssh-secret', awg_port: 51820, subnet: '10.8.7.1/24',
     });
     serverId = server.body.id;
-    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(serverId);
+    db.prepare("UPDATE vpn_nodes SET status = 'online' WHERE id = ?").run(serverId);
 
     const sub = await admin.api('/api/subscribers', 'POST', { name: 'Тестовый пользователь', server_ids: [serverId] });
     subscriberToken = sub.body.token;

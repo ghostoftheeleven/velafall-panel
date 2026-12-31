@@ -1,4 +1,4 @@
-import '../src/features/network.js';
+import './helpers/network.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:https';
@@ -270,7 +270,7 @@ it('передаёт операции восьми исполнителей на
   const { SshService } = await import('../src/services/ssh.service.js');
   const ssh = vi.spyOn(SshService, 'executeCommand').mockRejectedValue(new Error('Unexpected SSH'));
   db.exec('DELETE FROM installed_plugins; DELETE FROM server_plugin_instances');
-  db.prepare("UPDATE servers SET ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg' WHERE id=?").run(serverId);
+  db.prepare("UPDATE vpn_nodes SET ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg' WHERE id=?").run(serverId);
   const versions = { privatebin:'1.0.5', librespeed:'1.0.5', rustdesk:'2.2.4', 'adguard-home':'1.3.4',
     'caddy-manager':'1.3.9', 'midnight-protocol':'2.5.7', sirena:'1.9.4', 'stalwart-mail':'1.6.8' };
   const ids = Object.keys(versions);
@@ -345,7 +345,7 @@ it('передаёт только параметры обновления и з�
   const manifest = {id:'amneziawg',version:'2.6.1',kind:'runtime'};
   db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official',?,?)")
     .run(manifest.id,manifest.version,JSON.stringify(manifest));
-  db.prepare("UPDATE servers SET protocol='awg',ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg',extra_ports='[8443]' WHERE id=?").run(serverId);
+  db.prepare("UPDATE vpn_nodes SET protocol='awg',ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg',extra_ports='[8443]' WHERE id=?").run(serverId);
   const ws = await open();
   ws.send(JSON.stringify({type:'auth',token:secret,managed:true,autoPlugins:true,pluginTasks:[manifest.id]}));
   await frame(ws);
@@ -382,7 +382,7 @@ it('проверяет поддержку workerSha256 в ручном и авт
   const manifest = { id: 'amneziawg', version: '2.7.0', kind: 'runtime' };
   db.prepare("INSERT INTO installed_plugins(id,repo_id,version,manifest_json) VALUES (?,'official',?,?)")
     .run(manifest.id, manifest.version, JSON.stringify(manifest));
-  db.prepare("UPDATE servers SET protocol='awg',ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg',extra_ports='[8443]' WHERE id=?").run(serverId);
+  db.prepare("UPDATE vpn_nodes SET protocol='awg',ssh_key=NULL,ssh_password=NULL,agent_plugin_id='amneziawg',extra_ports='[8443]' WHERE id=?").run(serverId);
   const oldImage = 'sha256:' + 'a'.repeat(64);
   const newImage = 'sha256:' + 'b'.repeat(64);
   const images = '---DEMENTIA_IMAGE--- ' + oldImage + ' ' + newImage + '\n';

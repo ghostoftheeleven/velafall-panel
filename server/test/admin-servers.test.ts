@@ -183,7 +183,7 @@ describe('изменение сервера (PUT)', () => {
     expect((await admin.api(`/api/servers/${id}`, 'PUT', { jc: 9 })).body.jc).toBe(9);
     expect(ssh.calls).toHaveLength(0); // неустановленный сервер: перезапускать нечего
 
-    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online', deployed_port = awg_port WHERE id = ?").run(id);
     expect((await admin.api(`/api/servers/${id}`, 'PUT', { jc: 8 })).status).toBe(200);
     await vi.waitFor(() => expect(ssh.calls.some((c) => c.command.includes('docker restart'))).toBe(true));
     expect(getServer(id).jc).toBe(8);
@@ -224,7 +224,7 @@ describe('действия над сервером', () => {
 
   it('randomize-params меняет параметры в пределах версии и сохраняет I1–I5 и дополнительные параметры', async () => {
     const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
-    db.prepare("UPDATE servers SET i1 = '<b 0x0102>', extra_params = ? WHERE id = ?").run(JSON.stringify({ RekeyTimeout: '10' }), id);
+    db.prepare("UPDATE vpn_nodes SET i1 = '<b 0x0102>', extra_params = ? WHERE id = ?").run(JSON.stringify({ RekeyTimeout: '10' }), id);
     const before = getServer(id);
 
     const res = await admin.api(`/api/servers/${id}/randomize-params`, 'POST');
@@ -239,7 +239,7 @@ describe('действия над сервером', () => {
     const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
     expect((await admin.api(`/api/servers/${id}/upgrade-protocol`, 'POST')).status).toBe(400);
 
-    db.prepare("UPDATE servers SET awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1000', h2 = '2000', h3 = '3000', h4 = '4000' WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1000', h2 = '2000', h3 = '3000', h4 = '4000' WHERE id = ?").run(id);
     const res = await admin.api(`/api/servers/${id}/upgrade-protocol`, 'POST');
     expect(res.status).toBe(200);
     expect(res.body.server).toMatchObject({ awg_version: 3 });
@@ -248,7 +248,7 @@ describe('действия над сервером', () => {
 
   it('upgrade-protocol возвращает прежние параметры, если переустановка не удалась', async () => {
     const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
-    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port, awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1000', h2 = '2000', h3 = '3000', h4 = '4000' WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online', deployed_port = awg_port, awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1000', h2 = '2000', h3 = '3000', h4 = '4000' WHERE id = ?").run(id);
     stubSsh(() => ({ code: 1, stderr: 'docker pull failed' }));
 
     const res = await admin.api(`/api/servers/${id}/upgrade-protocol`, 'POST');
@@ -260,20 +260,20 @@ describe('действия над сервером', () => {
 
   it('upgrade-protocol отклоняет ноду с неприменёнными изменениями и откатывается к applied_baseline, а не к значениям запроса', async () => {
     const busyId = (await admin.api('/api/servers', 'POST', newServer())).body.id;
-    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port, awg_version = 1, needs_apply = 1 WHERE id = ?").run(busyId);
+    db.prepare("UPDATE vpn_nodes SET status = 'online', deployed_port = awg_port, awg_version = 1, needs_apply = 1 WHERE id = ?").run(busyId);
     const busy = await admin.api(`/api/servers/${busyId}/upgrade-protocol`, 'POST');
     expect(busy.status).toBe(409);
     expect(busy.body.error).toContain('ожидающие изменения');
     expect(getServer(busyId).awg_version).toBe(1);
 
     const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
-    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port, awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1000', h2 = '2000', h3 = '3000', h4 = '4000', jc = 5 WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online', deployed_port = awg_port, awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1000', h2 = '2000', h3 = '3000', h4 = '4000', jc = 5 WHERE id = ?").run(id);
     const baselineParams = paramsToColumns({
       awg_version: 1, jc: 9, jmin: 40, jmax: 90, s1: 20, s2: 30, s3: null, s4: null,
       h1: '2000', h2: '2100', h3: '3100', h4: '4100',
       i1: null, i2: null, i3: null, i4: null, i5: null, header_protection_key: null, extra_params: {},
     });
-    db.prepare('UPDATE servers SET applied_baseline = ? WHERE id = ?').run(JSON.stringify({ awg_port: 51820, subnet: '10.8.0.1/24', ...baselineParams }), id);
+    db.prepare('UPDATE vpn_nodes SET applied_baseline = ? WHERE id = ?').run(JSON.stringify({ awg_port: 51820, subnet: '10.8.0.1/24', ...baselineParams }), id);
     vi.spyOn(ProvisionService, 'requestReinstall').mockResolvedValue({ success: false, error: 'SSH недоступен' });
 
     const res = await admin.api(`/api/servers/${id}/upgrade-protocol`, 'POST');
@@ -285,9 +285,9 @@ describe('действия над сервером', () => {
 
   it('upgrade-protocol не откатывает параметры, перезаписанные параллельным запросом (CAS)', async () => {
     const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
-    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port, awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1000', h2 = '2000', h3 = '3000', h4 = '4000' WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online', deployed_port = awg_port, awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1000', h2 = '2000', h3 = '3000', h4 = '4000' WHERE id = ?").run(id);
     vi.spyOn(ProvisionService, 'requestReinstall').mockImplementation(async () => {
-      db.prepare('UPDATE servers SET h1 = 9999 WHERE id = ?').run(id);
+      db.prepare('UPDATE vpn_nodes SET h1 = 9999 WHERE id = ?').run(id);
       return { success: false, error: 'SSH недоступен' };
     });
 
@@ -304,7 +304,7 @@ describe('действия над сервером', () => {
 
     async function installedServer() {
       const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
-      db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port WHERE id = ?").run(id);
+      db.prepare("UPDATE vpn_nodes SET status = 'online', deployed_port = awg_port WHERE id = ?").run(id);
       return id;
     }
 
@@ -359,10 +359,10 @@ describe('действия над сервером', () => {
       const first = await admin.api(`/api/servers/${id}`, 'PUT', { jc: mid });
       expect(first.status).toBe(502);
       // Первая правка уже откатилась к исходному: имитируем неприменённое состояние «правка записана, нода молчит»
-      const baseline = db.prepare('SELECT applied_baseline FROM servers WHERE id = ?').get(id) as { applied_baseline: string | null };
+      const baseline = db.prepare('SELECT applied_baseline FROM server_records WHERE id = ?').get(id) as { applied_baseline: string | null };
       expect(baseline.applied_baseline).toBeTruthy();
       expect(JSON.parse(baseline.applied_baseline!).jc).toBe(original);
-      db.prepare('UPDATE servers SET jc = ?, needs_apply = 1 WHERE id = ?').run(mid, id);
+      db.prepare('UPDATE vpn_nodes SET jc = ?, needs_apply = 1 WHERE id = ?').run(mid, id);
 
       // «Перезапуск»: новые процессы не имеют in-memory базы — читается только колонка БД
       const second = await admin.api(`/api/servers/${id}`, 'PUT', { jc: next });
@@ -413,7 +413,7 @@ describe('действия над сервером', () => {
       // Jc генерируется случайно: новое значение должно отличаться от текущего, иначе применять нечего
       const jc = getServer(id).jc === 9 ? 8 : 9;
       stubSsh(() => {
-        db.prepare('UPDATE servers SET jc = 7 WHERE id = ?').run(id);
+        db.prepare('UPDATE vpn_nodes SET jc = 7 WHERE id = ?').run(id);
         return { code: 1, stderr: 'ошибка' };
       });
 
@@ -439,7 +439,7 @@ describe('действия над сервером', () => {
 
   it('sync и apply возвращают 502 при ошибке ноды и 200 при успехе', async () => {
     const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
-    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online', deployed_port = awg_port WHERE id = ?").run(id);
     stubSsh(() => ({ code: 1, stderr: 'нет связи' }));
     expect((await admin.api(`/api/servers/${id}/sync`, 'POST')).status).toBe(502);
     expect((await admin.api(`/api/servers/${id}/apply`, 'POST')).status).toBe(502);
@@ -480,7 +480,7 @@ describe('удаление сервера', () => {
 
   it('teardown=1 останавливает контейнер; при ошибке — 502 и сервер остаётся, force=1 удаляет принудительно', async () => {
     const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
-    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online' WHERE id = ?").run(id);
     stubSsh(() => ({ code: 1, stderr: 'ssh: connect timed out' }));
 
     const failed = await admin.api(`/api/servers/${id}?teardown=1`, 'DELETE');
@@ -494,7 +494,7 @@ describe('удаление сервера', () => {
     vi.restoreAllMocks();
     const ok = stubSsh();
     const second = (await admin.api('/api/servers', 'POST', newServer())).body.id;
-    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(second);
+    db.prepare("UPDATE vpn_nodes SET status = 'online' WHERE id = ?").run(second);
     expect((await admin.api(`/api/servers/${second}?teardown=1`, 'DELETE')).status).toBe(200);
     // Имя контейнера — недоверенное значение из вывода docker ps ноды: подставляется с shellQuote (инвариант 25);
     // внутри внешнего sh -c кавычки перекрываются повторно — проверяем структуру, а не точное экранирование
@@ -513,7 +513,7 @@ describe('клиенты сервера', () => {
   it('создание: имя по умолчанию, проверка имени, уникальные IP и ключи, секреты не в ответе', async () => {
     stubSsh();
     const id = (await admin.api('/api/servers', 'POST', newServer({ subnet: '10.70.0.1/24' }))).body.id;
-    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online' WHERE id = ?").run(id);
 
     const first = await admin.api(`/api/servers/${id}/clients`, 'POST', {});
     const second = await admin.api(`/api/servers/${id}/clients`, 'POST', { name: '  Телефон  ' });
@@ -541,7 +541,7 @@ describe('клиенты сервера', () => {
   it('PUT меняет имя и состояние, DELETE удаляет клиента и снимает его с ноды', async () => {
     const ssh = stubSsh();
     const id = (await admin.api('/api/servers', 'POST', newServer())).body.id;
-    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online' WHERE id = ?").run(id);
     const client = (await admin.api(`/api/servers/${id}/clients`, 'POST', { name: 'old' })).body;
 
     expect((await admin.api(`/api/clients/${client.id}`, 'PUT', { name: 'new', enabled: false })).body).toMatchObject({ name: 'new', enabled: 0 });
@@ -636,16 +636,16 @@ describe('импорт серверов из AmneziaVPN', () => {
     expect(byKey.map((r) => r.status)).toEqual(['invalid', 'invalid', 'exists', 'needs_install', 'ssh_error', 'adopted', 'invalid', 'needs_install']);
     expect(byKey[2].serverId).toBe(existing);
 
-    const empty = db.prepare("SELECT * FROM servers WHERE host = 'empty.example.com'").get() as any;
+    const empty = db.prepare("SELECT * FROM server_records WHERE host = 'empty.example.com'").get() as any;
     expect(empty).toMatchObject({ name: 'empty.example.com', status: 'uninstalled', ssh_user: 'root' });
     expect(empty.ssh_password).toMatch(/^enc:v1:/);
     expect(JSON.stringify(res.body)).not.toContain('ssh-secret');
 
-    const failed = db.prepare("SELECT * FROM servers WHERE host = 'fail.example.com'").get() as any;
+    const failed = db.prepare("SELECT * FROM server_records WHERE host = 'fail.example.com'").get() as any;
     expect(failed.last_error).toBe('ECONNREFUSED');
     expect(byKey[4].message).toContain('подключиться по SSH не удалось');
 
-    const adopted = db.prepare("SELECT * FROM servers WHERE host = 'awg.example.com'").get() as any;
+    const adopted = db.prepare("SELECT * FROM server_records WHERE host = 'awg.example.com'").get() as any;
     expect(adopted).toMatchObject({ status: 'online', awg_port: 40000, managed_by: 'amnezia', name: 'Из Amnezia' });
     expect(byKey[5].importedPeers).toBe(1);
 

@@ -1,3 +1,4 @@
+import { separateProfiles } from './profile-migration.js';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { dbFile } from '../config.js';
@@ -1238,6 +1239,8 @@ const migrations: Array<() => void> = [
       CREATE INDEX agent_controls_recent ON agent_controls(created_at DESC);
     `);
   },
+  // v59: independent machine records and optional runtime modules.
+  () => separateProfiles(db),
 ];
 
 /** Версия схемы, которую умеет эта сборка панели (число миграций) */

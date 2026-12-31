@@ -2,7 +2,6 @@ import { features } from '../features/index.js';
 import { parseId } from '../utils/http.js';
 import { recordSettings, listSettingsHistory, previewSettings, commentSettings, parseScope } from '../services/settings-history.js';
 import { Router } from 'express';
-import net from 'node:net';
 import { getSetting, setSetting, transaction } from '../db/index.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { asyncHandler, HttpError } from '../utils/http.js';
@@ -16,18 +15,14 @@ settingsRouter.use(requireAuth);
 
 export interface PanelSettings {
   public_url: string;
-  /** База ссылок подписок: резервный домен (FailoverService), если включён, иначе пусто — ссылки от public_url */
-  subscription_url: string;
-  client_dns: string;
-  client_mtu: number;
+  subscription_url?: string;
 }
 
 function readSettings(): PanelSettings {
   return {
     public_url: getSetting('public_url') || '',
-    subscription_url: features.subscriptionBase?.() || '',
-    client_dns: getSetting('client_dns') || '1.1.1.1, 8.8.8.8',
-    client_mtu: Number(getSetting('client_mtu')) || 1280,
+    ...(features.subscriptionBase ? {subscription_url:features.subscriptionBase() || ''} : {}),
+    ...features.settings?.read(),
   };
 }
 
@@ -90,18 +85,10 @@ settingsRouter.put('/', (req: AuthenticatedRequest, res) => {
     updates.push(['public_url', value || null]);
   }
 
-  if (body.client_dns !== undefined) {
-    const servers = String(body.client_dns).split(',').map((s) => s.trim()).filter(Boolean);
-    if (servers.length === 0 || servers.length > 4 || servers.some((s) => !net.isIP(s))) {
-      throw new HttpError(400, 'DNS: от 1 до 4 IP-адресов через запятую');
-    }
-    updates.push(['client_dns', servers.join(', ')]);
-  }
-
-  if (body.client_mtu !== undefined) {
-    const mtu = Number(body.client_mtu);
-    if (!Number.isInteger(mtu) || mtu < 576 || mtu > 1500) throw new HttpError(400, 'MTU должен быть от 576 до 1500');
-    updates.push(['client_mtu', String(mtu)]);
+  if (features.settings) {
+    updates.push(...features.settings.updates(body));
+  } else if (Object.keys(body).some(name => name !== 'public_url')) {
+    throw new HttpError(409, 'Настройки недоступны без соответствующего плагина');
   }
 
   transaction(() => {

@@ -98,7 +98,7 @@ describe('изоляция партнёров', () => {
     const partner = await createPartner();
     const created = await partner.fed('/peers', 'POST', { node_id: nodeId, public_key: newKey(), name: 'safe' });
     const text = JSON.stringify([created.body, (await partner.fed('/nodes')).body, (await partner.fed('/peers')).body]);
-    const row = db.prepare('SELECT server_private_key, ssh_password FROM servers WHERE id = ?').get(nodeId) as any;
+    const row = db.prepare('SELECT server_private_key, ssh_password FROM server_records WHERE id = ?').get(nodeId) as any;
     expect(text).not.toContain(row.server_private_key);
     expect(text).not.toMatch(/ssh_|private_key|client_private_key/);
     expect(Object.keys(created.body.peer).sort()).toEqual(

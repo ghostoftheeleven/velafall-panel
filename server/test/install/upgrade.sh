@@ -137,7 +137,7 @@ const after = JSON.parse(require('fs').readFileSync('/tmp/after.json','utf8'));
 const before = JSON.parse(require('fs').readFileSync('/tmp/before.json','utf8'));
 if (after.__user_version <= before.__user_version) { console.error('версия схемы не выросла'); process.exit(1); }
 if (!after.probe_results) { console.error('нет таблицы probe_results'); process.exit(1); }
-if (!after.servers[0] || after.servers[0].probe_port !== null) { console.error('probe_port не добавлен'); process.exit(1); }
+if (!after.servers[0] || after.vpn_profiles.find(p => p.server_id === after.servers[0].id)?.probe_port !== null || 'awg_port' in after.servers[0]) { console.error('probe_port не добавлен'); process.exit(1); }
 " || fail "схема БД не обновлена"
 [ "$(sha256sum /opt/velafall-panel/data/ssl/privkey.pem | cut -d' ' -f1)" = "$CERT_BEFORE" ] || fail "сертификат TLS изменился"
 [ "$(cat /opt/velafall-panel/data/secret.key)" = "$KEY_BEFORE" ] || fail "ключ шифрования изменился"

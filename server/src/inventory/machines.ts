@@ -10,9 +10,7 @@ import { HttpError } from '../utils/http.js';
 import { isValidHost } from '../utils/net.js';
 
 type Machine = ServerRow & { client_count?: number; active_client_count?: number };
-const selection = `SELECT s.*,
-  (SELECT count(*) FROM clients WHERE server_id=s.id) AS client_count,
-  (SELECT count(*) FROM clients WHERE server_id=s.id AND enabled=1) AS active_client_count FROM servers s`;
+const selection = 'SELECT s.* FROM server_records s';
 
 export function selectServerWithCounts(id: number) {
   return db.prepare(selection + ' WHERE s.id=?').get(id) as Machine | undefined;
@@ -25,7 +23,7 @@ export function listServers() {
 export function serializeServer(row?: Machine) {
   if (!row) throw new HttpError(404, 'Сервер не найден');
   // The installed protocol adapter retains its old wire format for existing clients.
-  if (row.protocol && features.describe) return { ...features.describe(row), id: row.id, tags: parseServerTags(row.tags) };
+  if (row.protocol && features.describe && features.supports?.(row.protocol) !== false) return { ...features.describe(row), id: row.id, tags: parseServerTags(row.tags) };
   const metrics = row.remote_panel_id ? null : ServerMetricsService.latest(row.id);
   return {
     id: row.id, name: row.name, host: row.host, created_at: row.created_at,
@@ -41,7 +39,7 @@ export function serializeServer(row?: Machine) {
   };
 }
 
-function address(value: unknown) {
+export function machineAddress(value: unknown) {
   if (!isValidHost(value)) throw new HttpError(400, 'Укажите корректный IP-адрес или домен сервера');
   return String(value).trim();
 }
@@ -57,25 +55,22 @@ interface MachineInput {
 }
 
 export function insertMachine(input: MachineInput) {
-  // Neutral values for NOT NULL columns in existing databases. No service is provisioned.
   const result = db.prepare(`INSERT INTO servers
-    (name, host, ssh_port, ssh_user, ssh_password, ssh_key, host_id,
-     protocol, awg_port, subnet, container_name, iface, conf_path, awg_tool)
-    VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', '', '', '', '')`)
+    (name,host,ssh_port,ssh_user,ssh_password,ssh_key,host_id) VALUES (?,?,?,?,?,?,?)`)
     .run(input.name, input.host, input.port ?? 22, input.user ?? 'root',
       encryptSecret(input.password ?? null), encryptSecret(input.key ?? null), input.agentId ?? null);
   return Number(result.lastInsertRowid);
 }
 
 function assertUniqueEndpoint(host: string, port: number, except = 0) {
-  const match = db.prepare(`SELECT 1 FROM servers WHERE protocol='' AND remote_panel_id IS NULL
+  const match = db.prepare(`SELECT 1 FROM server_records WHERE protocol='' AND remote_panel_id IS NULL
     AND lower(host)=lower(?) AND ssh_port=? AND id<>? AND (ssh_key IS NOT NULL OR ssh_password IS NOT NULL)`);
   if (match.get(host, port, except)) throw new HttpError(409, 'Такой сервер уже добавлен по SSH');
 }
 
 export function createMachine(body: Record<string, unknown>) {
   const name = validateName(body.name);
-  const host = address(body.host);
+  const host = machineAddress(body.host);
   const port = validatePort(body.ssh_port ?? 22, 'SSH-порт');
   const user = validateSshUser(body.ssh_user ?? 'root');
   const key = body.ssh_key ? validateKey(body.ssh_key) : undefined;
@@ -87,7 +82,7 @@ export function createMachine(body: Record<string, unknown>) {
 
 export function updateMachine(server: ServerRow, body: Record<string, unknown>) {
   const name = body.name === undefined ? server.name : validateName(body.name);
-  const host = body.host === undefined ? server.host : address(body.host);
+  const host = body.host === undefined ? server.host : machineAddress(body.host);
   const port = body.ssh_port === undefined ? server.ssh_port : validatePort(body.ssh_port, 'SSH-порт');
   const user = body.ssh_user === undefined ? server.ssh_user : validateSshUser(body.ssh_user);
   let password = server.ssh_password;

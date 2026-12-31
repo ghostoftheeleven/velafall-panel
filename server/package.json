@@ -6,14 +6,13 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"const fs=require('fs'); fs.mkdirSync('dist/scripts', {recursive:true}); for (const f of ['deploy-bridge.sh','update-awg.sh','update-panel.sh','update-panel.ps1','midnight-protocol.py']) fs.copyFileSync('src/scripts/'+f, 'dist/scripts/'+f);\"",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"const fs=require('fs'); fs.mkdirSync('dist/scripts', {recursive:true}); for (const f of ['update-panel.sh','update-panel.ps1','midnight-protocol.py']) fs.copyFileSync('src/scripts/'+f, 'dist/scripts/'+f);\"",
     "lint": "oxlint src",
     "start": "node dist/index.js",
     "reset-admin": "node dist/cli/reset-admin.js",
     "restore-backup": "node dist/cli/restore-backup.js",
     "sirena-snapshot": "node dist/cli/sirena-snapshot.js",
-    "test": "vitest run",
-    "postinstall": "node ../scripts/prepare-extensions.mjs server"
+    "test": "vitest run"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1191.0",
@@ -22,8 +21,7 @@
     "qrcode": "^1.5.4",
     "selfsigned": "^5.5.0",
     "ssh2": "^1.16.0",
-    "ws": "^8.22.1",
-    "@velafall/plugin-extensions": "https://codeload.github.com/ghostoftheeleven/velafall-plugins/tar.gz/78e3c04b021a8a3b338570182ef0edf173dd239a"
+    "ws": "^8.22.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

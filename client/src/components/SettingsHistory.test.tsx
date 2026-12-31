@@ -7,9 +7,9 @@ vi.mock('../api/client', () => ({ API_BASE: '/api', request: vi.fn(), json: (bod
 
 it('сравнение и загрузка прошлой версии меняют только форму', async () => {
   vi.mocked(request).mockResolvedValueOnce([{ id: 8, actor: 'admin', created_at: '2026-12-01T00:00:00Z', fields: ['client_mtu'], comment: '' }])
-    .mockResolvedValueOnce({ client_mtu: 1280 }).mockResolvedValueOnce({ success: true });
+    .mockResolvedValueOnce({ client_mtu: 1280, public_url:'https://other.invalid' }).mockResolvedValueOnce({ success: true });
   const draft = vi.fn();
-  render(<SettingsHistory scope="panel" current={{ client_mtu: 1300 }} onDraft={draft} />);
+  render(<SettingsHistory scope="panel" fields={{client_mtu:'MTU'}} current={{ client_mtu: 1300 }} onDraft={draft} />);
   fireEvent.click(screen.getByText('История настроек за 30 дней'));
   fireEvent.click(await screen.findByText('MTU'));
   expect(await screen.findByText('1300')).toBeVisible();

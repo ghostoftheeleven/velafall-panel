@@ -1,13 +1,13 @@
 # Velafall Panel
 
-Self-hosted panel for managing Linux servers, VPN nodes (AmneziaWG / VLESS Reality), a built-in mini-SIEM and a catalog of official Docker services. The interface and the documentation are currently in Russian; this file is a short English overview.
+Velafall Panel is a standalone, self-hosted service for server inventory, access, monitoring, and operations. Install compatible plugins from the catalog and update them independently without rebuilding the service. The UI and documentation are currently in Russian.
 
 > Русская версия и полное описание: [README.md](README.md).
 
 ## What it does
 
 - **Servers without agents:** monitors CPU, RAM and disk over SSH, shows the network topology (map, globe, 3D city), tags and bulk operations.
-- **VPN nodes:** deploys AmneziaWG 1.x/3.x and Xray VLESS Reality in Docker, manages clients, auto-updating subscriptions (Incy, Hiddify/sing-box, mihomo), bridges in other countries and partner access between panels.
+- **Optional protocol plugins** provide AmneziaWG and VLESS Reality deployments, clients, subscriptions, bridges, and partner access. Each profile is stored separately from the server record.
 - **Uptime monitoring:** HTTP/HTTPS (including TLS expiry), TCP and DNS checks with history, incidents, maintenance windows and a public status page.
 - **Notifications:** Telegram bot and HTTPS webhooks with HMAC signatures, quiet hours and deduplication.
 - **Security:** TOTP 2FA with recovery codes, scoped API keys, three roles (administrator, operator, guest), HTTPS on the same port (Let's Encrypt, Cloudflare, custom certificate), fail2ban support and an event log.
@@ -63,6 +63,6 @@ Report vulnerabilities privately through a [GitHub Security Advisory](https://gi
 
 MIT — see [LICENSE](LICENSE).
 
-## Standalone core
+## Checking a clean build
 
-Run `npm run build:core` followed by `npm run check:core` in a clean checkout to build and exercise the core without the optional extension archive. Production installers still use the full distribution. Use a separate data directory for the core. See [build profiles and the Obsidian map](docs/core.md).
+Run `npm run build:core` followed by `npm run check:core` in a clean checkout. This exercises the regular build without plugin sources. Upgrades from pre-0.3.67 installations with active profiles require the pinned compatibility files once, either online or [from the offline cache](docs/vpn-extensions.md). See the [architecture and Obsidian map](docs/core.md).

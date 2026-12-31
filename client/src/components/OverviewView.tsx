@@ -71,8 +71,8 @@ export default function OverviewView({ onBackups, owner, servers, plugins, onAdd
   const [saved, setLayout] = usePreference<typeof defaults | null>(`dementia.dashboard.${owner}`, null, blocks =>
     Array.isArray(blocks) && blocks.length === defaults.length && new Set(blocks.map(b => b.id)).size === defaults.length &&
     blocks.every(b => Object.hasOwn(headings, b.id) && typeof b.wide === 'boolean' && typeof b.hidden === 'boolean'));
-  const hasVpn = plugins.some(plugin => profile.extensionFor?.(plugin.id));
-  const layout = saved ?? defaults.map(b => b.id === 'traffic' ? { ...b, hidden: !hasVpn } : b);
+  const hasProfiles = plugins.some(plugin => profile.extensionFor?.(plugin.id));
+  const layout = saved ?? defaults.map(b => b.id === 'traffic' ? { ...b, hidden: !hasProfiles } : b);
   const move = (from: number, to: number) => {
     if (!layout[from] || !layout[to]) return;
     const next = [...layout];

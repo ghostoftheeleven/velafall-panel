@@ -49,8 +49,9 @@ afterEach(async () => {
 
 function insertServer(name: string, host: string, managedBy = 'demension'): number {
   const result = db.prepare(`
-    INSERT INTO servers (name, host, awg_port, status, subnet, managed_by) VALUES (?, ?, 51820, 'online', '10.8.0.1/24', ?)
-  `).run(name, host, managedBy);
+    INSERT INTO servers (name, host) VALUES (?, ?)
+  `).run(name, host);
+  db.prepare("INSERT INTO vpn_profiles (server_id,status,managed_by) VALUES (?,'online',?)").run(result.lastInsertRowid,managedBy);
   return Number(result.lastInsertRowid);
 }
 
@@ -144,7 +145,7 @@ describe('#30 дубли серверов', () => {
 describe('переименование импортированной ноды с подсетью-адресом сети', () => {
   it('форма редактирования присылает прежнюю подсеть 10.8.1.0/24 — переименование проходит', async () => {
     const id = insertServer('Amnezia', '192.0.2.77', 'amnezia');
-    db.prepare("UPDATE servers SET subnet = '10.8.1.0/24', status = 'uninstalled' WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET subnet = '10.8.1.0/24', status = 'uninstalled' WHERE id = ?").run(id);
     const res = await api(`/api/servers/${id}`, 'PUT', {
       name: 'Новое имя', host: '192.0.2.77', ssh_port: 22, ssh_user: 'root', awg_port: 51820, subnet: '10.8.1.0/24',
     });
@@ -155,7 +156,7 @@ describe('переименование импортированной ноды �
 
   it('новая подсеть по-прежнему проверяется строго', async () => {
     const id = insertServer('Amnezia2', '192.0.2.78', 'amnezia');
-    db.prepare("UPDATE servers SET subnet = '10.8.1.0/24', status = 'uninstalled' WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET subnet = '10.8.1.0/24', status = 'uninstalled' WHERE id = ?").run(id);
     const res = await api(`/api/servers/${id}`, 'PUT', { subnet: '10.8.2.0/24' });
     expect(res.status).toBe(400);
     expect(res.body.error).toContain('широковещательным');
@@ -208,9 +209,9 @@ AllowedIPs = 10.8.0.999
 
 describe('#32 переход на актуальную версию протокола', () => {
   it('сохраняет extra_params сервера', async () => {
-    const created = (await api('/api/servers', 'POST', { name: 'Old1x', host: 'upgrade32.example.com', ssh_password: 'pw' })).body;
+    const created = (await api('/api/servers', 'POST', { protocol: 'awg', name: 'Old1x', host: 'upgrade32.example.com', ssh_password: 'pw' })).body;
     db.prepare(`
-      UPDATE servers SET awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1', h2 = '2', h3 = '3', h4 = '4',
+      UPDATE vpn_nodes SET awg_version = 1, s3 = NULL, s4 = NULL, header_protection_key = NULL, h1 = '1', h2 = '2', h3 = '3', h4 = '4',
         extra_params = ? WHERE id = ?
     `).run(JSON.stringify({ RandomTrailers: 'on', RekeyTimeout: '10' }), created.id);
 
@@ -218,7 +219,7 @@ describe('#32 переход на актуальную версию проток
     expect(res.status).toBe(200);
     expect(res.body.server.awg_version).toBe(3);
     expect(res.body.server.extra_params).toEqual({ RandomTrailers: 'on', RekeyTimeout: '10' });
-    const row = db.prepare('SELECT extra_params FROM servers WHERE id = ?').get(created.id) as { extra_params: string };
+    const row = db.prepare('SELECT extra_params FROM server_records WHERE id = ?').get(created.id) as { extra_params: string };
     expect(JSON.parse(row.extra_params)).toEqual({ RandomTrailers: 'on', RekeyTimeout: '10' });
   });
 });
@@ -317,7 +318,7 @@ describe('#37 параметры нод партнёра без необязат
 
     const panel = db.prepare('SELECT status, last_error FROM remote_panels WHERE id = ?').get(panelId) as any;
     expect(panel).toEqual({ status: 'online', last_error: null });
-    const server = db.prepare('SELECT awg_version, s3, s4, i1 FROM servers WHERE id = ?').get(serverId) as any;
+    const server = db.prepare('SELECT awg_version, s3, s4, i1 FROM server_records WHERE id = ?').get(serverId) as any;
     expect(server).toEqual({ awg_version: 1, s3: null, s4: null, i1: null });
   });
 });
@@ -401,7 +402,7 @@ describe('#40 повторное включение клиента, заблок
     stubSsh();
     process.env.ALLOW_INSECURE_FEDERATION = '1';
     const serverId = insertServer('Partnered40', '192.0.2.41');
-    db.prepare("UPDATE servers SET server_public_key = ? WHERE id = ?").run(PUBKEY_PLACEHOLDER, serverId);
+    db.prepare("UPDATE vpn_nodes SET server_public_key = ? WHERE id = ?").run(PUBKEY_PLACEHOLDER, serverId);
     const partner = (await api('/api/partners', 'POST', { name: 'P40', node_ids: [serverId] })).body;
     const fed = (path: string, method: string, body?: unknown) =>
       testEnv.request(`/api/federation/v1${path}`, {
@@ -427,7 +428,7 @@ describe('#40 повторное включение клиента, заблок
 
     // Блокировка действует: пир не попадает в конфигурацию ноды
     expect(activeOnNode()).toBe(0);
-    const conf = AwgService.generateServerConfig(db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId), ProvisionService.getServerClients(serverId));
+    const conf = AwgService.generateServerConfig(db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId), ProvisionService.getServerClients(serverId));
     expect(conf).not.toContain(created.peer.public_key);
 
     // Блокировка снята владельцем — клиент снова активен
@@ -461,7 +462,7 @@ describe('#41 очередь применения параметров', () => {
   it('одновременные запросы применения объединяются в один перезапуск контейнера', async () => {
     const first = insertServer('Apply41', '192.0.2.42', 'amnezia');
     const second = insertServer('Independent41', '192.0.2.142', 'amnezia');
-    db.prepare('UPDATE servers SET deployed_port = awg_port WHERE id IN (?, ?)').run(first, second);
+    db.prepare('UPDATE vpn_nodes SET deployed_port = awg_port WHERE id IN (?, ?)').run(first, second);
     const { calls } = stubSsh();
     const commands = (host: string) => calls.filter((call) => call.host === host).map((call) => call.command);
     const restart = expect.stringContaining('docker restart ');
@@ -491,7 +492,7 @@ describe('GHSA-h73f: коллизия публичных ключей в Federat
     stubSsh();
     process.env.ALLOW_INSECURE_FEDERATION = '1';
     const serverId = insertServer('Partnered-h73f', '192.0.2.43');
-    db.prepare("UPDATE servers SET server_public_key = ? WHERE id = ?").run(PUBKEY_PLACEHOLDER, serverId);
+    db.prepare("UPDATE vpn_nodes SET server_public_key = ? WHERE id = ?").run(PUBKEY_PLACEHOLDER, serverId);
     const partner = (await api('/api/partners', 'POST', { name: 'Hijack', node_ids: [serverId] })).body;
     const fed = (body: unknown) =>
       testEnv.request('/api/federation/v1/peers', {
@@ -570,7 +571,7 @@ describe('данные панели партнёра не должны подс�
       remote.nodeParams = { ...FULL_PARAMS, ...poison };
       await FederationClient.requestSync(panelId);
 
-      const node = db.prepare('SELECT status, last_error, h1, i1, host FROM servers WHERE id = ?').get(serverId) as any;
+      const node = db.prepare('SELECT status, last_error, h1, i1, host FROM server_records WHERE id = ?').get(serverId) as any;
       expect(node.status).toBe('uninstalled');
       expect(node.last_error).toContain('некорректные данные ноды');
       expect(node.h1).toBe('100-200');

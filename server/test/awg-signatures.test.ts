@@ -170,7 +170,7 @@ describe('API пресетов и сохранение I1–I5', () => {
 
   it('смена только I1–I5 не перезапускает AmneziaWG на ноде; вместе с серверным параметром — перезапускает', async () => {
     const id = (await admin.api('/api/servers', 'POST', newServer('sig-1.example.com'))).body.id;
-    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online', deployed_port = awg_port WHERE id = ?").run(id);
     const ssh = stubSsh();
     const i1 = generateSignature('quic', 'example.com');
 
@@ -196,7 +196,7 @@ describe('API пресетов и сохранение I1–I5', () => {
     expect(qr.status).toBe(200);
     expect(qr.body.config).toContain(`I1 = ${i1}`);
 
-    db.prepare('UPDATE servers SET i1 = ? WHERE id = ?').run(`<b 0x${'ab'.repeat(1500)}>`, id);
+    db.prepare('UPDATE vpn_nodes SET i1 = ? WHERE id = ?').run(`<b 0x${'ab'.repeat(1500)}>`, id);
     const tooBig = await admin.api(`/api/clients/${client.id}/qrcode`);
     expect(tooBig.status).toBe(422);
     expect(tooBig.body.error).toContain('QR');

@@ -37,24 +37,18 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
-      - run: bash -n src/scripts/update-awg.sh && bash -n src/scripts/deploy-bridge.sh
-      - run: shellcheck -S error src/scripts/update-awg.sh src/scripts/deploy-bridge.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ghostoftheeleven/velafall-plugins
+          ref: 346b0a64ab9231d227b958dac3c7f0c0e94bc0cb # Test sources matching catalog.snapshot.json
+          path: catalog-source
+          persist-credentials: false
+      - run: bash -n ../catalog-source/plugins/amneziawg/panel/scripts/update-awg.sh && bash -n ../catalog-source/shared/vpn/scripts/deploy-bridge.sh
+      - run: shellcheck -S error ../catalog-source/plugins/amneziawg/panel/scripts/update-awg.sh ../catalog-source/shared/vpn/scripts/deploy-bridge.sh
       # Известные уязвимости в зависимостях, попадающих на сервер панели, блокируют CI
       - run: npm audit --omit=dev --audit-level=high
       - run: npx tsc --noEmit
       - run: npm run lint
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ghostoftheeleven/velafall-plugins
-          path: catalog-source
-          sparse-checkout: |
-            /catalog.json
-            /contracts/workers.json
-            /extensions.json
-            /plugins/*/server.mjs
-            /plugins/*/client.mjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ghostoftheeleven/velafall-agent
@@ -86,6 +80,12 @@ jobs:
       # Известные уязвимости в зависимостях, попадающих на сервер панели, блокируют CI
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ghostoftheeleven/velafall-plugins
+          ref: 346b0a64ab9231d227b958dac3c7f0c0e94bc0cb # Test sources matching catalog.snapshot.json
+          path: catalog-source
+          persist-credentials: false
       - run: npm test
       - run: npm run build
       # CSP панели (font-src 'self') блокирует встроенные data:-шрифты и внешние ресурсы
@@ -194,6 +194,12 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ghostoftheeleven/velafall-plugins
+          ref: 346b0a64ab9231d227b958dac3c7f0c0e94bc0cb # Test sources matching catalog.snapshot.json
+          path: catalog-source
+          persist-credentials: false
       - run: bash test/docker/nodes.sh up
       - run: npm test
         env:

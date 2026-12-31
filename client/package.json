@@ -11,8 +11,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
-    "preview": "vite preview",
-    "postinstall": "node ../scripts/prepare-extensions.mjs client"
+    "preview": "vite preview"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^5.3.0",
@@ -25,8 +24,7 @@
     "react-dom": "^19.3.1",
     "three": "^0.187.0",
     "topojson-client": "^3.1.0",
-    "world-atlas": "^2.0.2",
-    "@velafall/plugin-extensions": "https://codeload.github.com/ghostoftheeleven/velafall-plugins/tar.gz/78e3c04b021a8a3b338570182ef0edf173dd239a"
+    "world-atlas": "^2.0.2"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

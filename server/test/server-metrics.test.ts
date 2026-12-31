@@ -37,7 +37,7 @@ async function addServer(name?: string) {
   const res = await admin.api('/api/servers', 'POST', {
     name: name ?? `metrics-node-${n}`,
     host: `metrics-${n}.example.com`,
-    ssh_password: 'metrics-password',
+    protocol: 'awg', ssh_password: 'metrics-password',
   });
   expect(res.status).toBe(201);
   return res.body as { id: number; name: string };
@@ -168,7 +168,7 @@ describe('parseServerMetrics & downsamplePoints', () => {
 describe('ServerMetricsService: сбор, API и уведомления в Telegram', () => {
   it('собирает метрики при опросе ноды, отдаёт latest в /api/servers/:id и историю в /api/servers/:id/metrics', async () => {
     const server = await addServer('fra-metrics');
-    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(server.id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online' WHERE id = ?").run(server.id);
 
     let pollCount = 0;
     stubSsh(({ command }) => {

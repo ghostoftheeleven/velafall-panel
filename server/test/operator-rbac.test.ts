@@ -54,7 +54,7 @@ describe('Роль доступа «Оператор» (RBAC)', () => {
     });
     expect(srvCreate.status).toBe(201);
     const serverId = srvCreate.body.id;
-    db.prepare('UPDATE servers SET stub_token = ?, host_key = ? WHERE id = ?').run('super-secret-stub-token', 'SHA256:fakehostkey', serverId);
+    db.prepare('UPDATE vpn_nodes SET stub_token = ?, host_key = ? WHERE id = ?').run('super-secret-stub-token', 'SHA256:fakehostkey', serverId);
 
     // stub_token не должен отдаваться ни администратору, ни оператору
     const adminServers = await admin.api('/api/servers');

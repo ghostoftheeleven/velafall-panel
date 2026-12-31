@@ -122,7 +122,7 @@ describe('синхронизация пиров (doSync)', () => {
 
   it('при needs_apply синхронизация превращается в применение (перезапуск контейнера)', async () => {
     const serverId = insertServer({ managedBy: 'amnezia' });
-    db.prepare('UPDATE servers SET needs_apply = 1 WHERE id = ?').run(serverId);
+    db.prepare('UPDATE vpn_nodes SET needs_apply = 1 WHERE id = ?').run(serverId);
     const ssh = stubSsh();
 
     await ProvisionService.requestSync(serverId);
@@ -374,7 +374,7 @@ describe('опрос ноды (fetchServerStats)', () => {
   it('накапливает трафик и переводит ноду в online', async () => {
     const serverId = insertServer({ status: 'offline' });
     const client = insertClient(serverId);
-    db.prepare('UPDATE servers SET fail_count = 2 WHERE id = ?').run(serverId);
+    db.prepare('UPDATE vpn_nodes SET fail_count = 2 WHERE id = ?').run(serverId);
     const ssh = stubSsh((call) => {
       if (healthyMetrics(call.command)) return { stdout: metricsStdout };
       return call.command.includes(' show ') ? { stdout: `iface\n${dumpLine(client.publicKey, 1000, 2000)}` } : {};
@@ -429,7 +429,7 @@ describe('опрос ноды (fetchServerStats)', () => {
 
   it('при needs_apply опрос запускает применение, а не синхронизацию', async () => {
     const serverId = insertServer();
-    db.prepare('UPDATE servers SET needs_apply = 1, needs_sync = 1 WHERE id = ?').run(serverId);
+    db.prepare('UPDATE vpn_nodes SET needs_apply = 1, needs_sync = 1 WHERE id = ?').run(serverId);
     stubSsh((call) => healthyMetrics(call.command) ? { stdout: metricsStdout } : { stdout: 'iface' });
     const apply = vi.spyOn(ProvisionService, 'requestApply').mockResolvedValue({ success: true });
     const sync = vi.spyOn(ProvisionService, 'requestSync').mockResolvedValue({ success: true });
@@ -442,7 +442,7 @@ describe('опрос ноды (fetchServerStats)', () => {
 
   it('VLESS statsquery -reset пропускается, пока очередь ноды занята установкой/синхронизацией', async () => {
     const serverId = insertServer();
-    db.prepare("UPDATE servers SET protocol = 'vless', container_name = 'dementia-xray', conf_path = '/opt/dementia-xray/config.json' WHERE id = ?").run(serverId);
+    db.prepare("UPDATE vpn_nodes SET protocol = 'vless', container_name = 'dementia-xray', conf_path = '/opt/dementia-xray/config.json' WHERE id = ?").run(serverId);
     const ssh = stubSsh((call) => healthyMetrics(call.command) ? { stdout: metricsStdout } : {});
     let release!: () => void;
     const hold = runExclusive(serverId, () => new Promise<void>((resolve) => { release = resolve; }));
@@ -766,8 +766,8 @@ describe('сброс прерванной установки после пере
     // installing в памяти живёт только у работающего процесса: после перезапуска строка в БД застряла бы навсегда
     const interrupted = insertServer();
     const online = insertServer();
-    db.prepare("UPDATE servers SET status = 'installing' WHERE id = ?").run(interrupted);
-    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(online);
+    db.prepare("UPDATE vpn_nodes SET status = 'installing' WHERE id = ?").run(interrupted);
+    db.prepare("UPDATE vpn_nodes SET status = 'online' WHERE id = ?").run(online);
 
     expect(ProvisionService.resetInterruptedInstalls()).toBeGreaterThanOrEqual(1);
 

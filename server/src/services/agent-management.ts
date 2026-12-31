@@ -44,7 +44,7 @@ export function agentInventory(hostId: number, serverId?: number, installed = ac
   // ID 0 обозначает локальное разрешение без учётных данных SSH. Привязанная
   // запись приоритетнее, чтобы не обойти очередь операций её сервера.
   if (serverId === 0) serverId = undefined;
-  const servers = db.prepare(`SELECT * FROM servers WHERE host_id=? AND remote_panel_id IS NULL
+  const servers = db.prepare(`SELECT * FROM server_records WHERE host_id=? AND remote_panel_id IS NULL
     AND (? IS NULL OR id=?) ORDER BY id`).all(hostId, serverId ?? null, serverId ?? null) as unknown as ServerRow[];
   let containers: ReturnType<typeof dockerTargets> | undefined;
   for (const { manifest } of installed.values()) {

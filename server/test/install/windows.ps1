@@ -171,6 +171,7 @@ Assert-True ($nodeMajor -eq '22') 'Node.js мажорной версии 22'
 # Данные для проверки переноса: один подписчик через API
 if ($token) {
   try {
+    Invoke-RestMethod -Uri 'https://127.0.0.1:3001/api/plugins/amneziawg/install' -Method Post -Headers @{ Authorization = "Bearer $token" } -Body '{}' -ContentType 'application/json' -TimeoutSec 90 | Out-Null
     Invoke-RestMethod -Uri 'https://127.0.0.1:3001/api/subscribers' -Method Post -Headers @{ Authorization = "Bearer $token" } -Body '{"name":"win-ci-sub"}' -ContentType 'application/json' -TimeoutSec 10 | Out-Null
   } catch { Fail "не удалось создать подписчика: $_" }
   $subsBefore = (Invoke-RestMethod -Uri 'https://127.0.0.1:3001/api/subscribers' -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 10).Count

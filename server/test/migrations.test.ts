@@ -244,7 +244,7 @@ describe('обновление с первой версии', () => {
     expect(ips[0]).toBe('10.8.0.2');
     expect(ips[2]).toBe('10.8.0.3');
     expect(ips[1]).toMatch(/^10\.8\.0\.\d+$/);
-    expect(db.prepare("SELECT needs_sync FROM servers WHERE name = 'legacy-online'").get()).toEqual({ needs_sync: 1 });
+    expect(db.prepare("SELECT needs_sync FROM server_records WHERE name = 'legacy-online'").get()).toEqual({ needs_sync: 1 });
     expect(hasIndex(db, 'idx_clients_server_ip')).toBe(true);
   });
 
@@ -252,13 +252,13 @@ describe('обновление с первой версии', () => {
     const { db, initDatabase } = await legacyDatabase();
     initDatabase();
 
-    const row = db.prepare("SELECT awg_version, jc, jmin, jmax, s1, s2, s3, s4, h1, h2, h3, h4, header_protection_key, container_name, iface, managed_by, deployed_port FROM servers WHERE name = 'legacy-online'").get() as any;
+    const row = db.prepare("SELECT awg_version, jc, jmin, jmax, s1, s2, s3, s4, h1, h2, h3, h4, header_protection_key, container_name, iface, managed_by, deployed_port FROM server_records WHERE name = 'legacy-online'").get() as any;
     expect(row).toEqual({
       awg_version: 1, jc: 7, jmin: 41, jmax: 71, s1: 37, s2: 125, s3: null, s4: null, h1: 11, h2: 22, h3: 33, h4: 44,
       header_protection_key: null, container_name: 'amnezia-awg', iface: 'awg0', managed_by: 'demension', deployed_port: 51820,
     });
     // Неустановленный сервер порт не «разворачивал»
-    expect(db.prepare("SELECT deployed_port FROM servers WHERE name = 'legacy-new'").get()).toEqual({ deployed_port: null });
+    expect(db.prepare("SELECT deployed_port FROM server_records WHERE name = 'legacy-new'").get()).toEqual({ deployed_port: null });
   });
 
   it('добавляет все колонки и таблицы последующих версий', async () => {
@@ -266,7 +266,7 @@ describe('обновление с первой версии', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     initDatabase();
 
-    expect(columns(db, 'servers')).toEqual(expect.arrayContaining(['host_key', 'needs_sync', 'needs_apply', 'sub_name', 'sub_order', 'awg_version', 'extra_params', 'remote_panel_id', 'remote_node_id']));
+    expect(columns(db, 'server_records')).toEqual(expect.arrayContaining(['host_key', 'needs_sync', 'needs_apply', 'sub_name', 'sub_order', 'awg_version', 'extra_params', 'remote_panel_id', 'remote_node_id']));
     expect(columns(db, 'clients')).toEqual(expect.arrayContaining(['rx_counter', 'external', 'partner_id', 'owner_blocked', 'remote_peer_id', 'remote_state']));
     for (const table of ['partners', 'partner_nodes', 'partner_audit', 'remote_panels', 'trusted_login_ips']) expect(hasTable(db, table), table).toBe(true);
     expect(columns(db, 'subscribers')).toContain('suspended');
@@ -307,9 +307,9 @@ describe('миграция v8: проверка доступности нод и
     initDatabase();
     expect(version(db)).toBe(SCHEMA_VERSION);
     expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(8);
-    expect(columns(db, 'servers')).toContain('probe_port');
+    expect(columns(db, 'vpn_profiles')).toContain('probe_port');
     expect(hasTable(db, 'probe_results')).toBe(true);
-    expect(db.prepare("SELECT name, probe_port FROM servers WHERE host = '198.51.100.40'").get()).toEqual({ name: 'keep-me', probe_port: null });
+    expect(db.prepare("SELECT name, probe_port FROM server_records WHERE host = '198.51.100.40'").get()).toEqual({ name: 'keep-me', probe_port: null });
     expect((db.prepare('SELECT COUNT(*) AS c FROM clients').get() as any).c).toBe(1);
 
     // Результаты удаляются вместе с сервером (ON DELETE CASCADE)
@@ -398,7 +398,7 @@ it('v50 сохраняет две VPN-записи одного адреса, к
   const clients = db.prepare('SELECT * FROM clients').all();
   initDatabase();
   initDatabase();
-  expect(db.prepare('SELECT * FROM servers ORDER BY id').all()).toEqual(servers.map(s => ({ ...s, host_id: null, agent_plugin_id: null })));
+  expect(db.prepare('SELECT * FROM server_records ORDER BY id').all()).toEqual(servers.map(s => ({ ...s, host_id: null, agent_plugin_id: null })));
   expect(db.prepare('SELECT * FROM clients').all()).toEqual(clients);
   expect(db.prepare('SELECT * FROM hosts').all()).toEqual([]);
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);

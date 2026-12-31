@@ -1,4 +1,3 @@
-import contract from './worker-contract.json' with { type: 'json' };
 import type { Router } from 'express';
 import type { ServerRow } from '../db/types.js';
 import type { UsedServerPort } from '../services/plugin-runtime.service.js';
@@ -43,8 +42,17 @@ export interface PanelFeatures {
   maintenance?: () => void;
   renew?: () => Promise<void>;
   onAddress?: (ip: string, steps: AddressStep[]) => Promise<void>;
+  settings?: {
+    fields: string[];
+    read(): Record<string,unknown>;
+    updates(body: Record<string,unknown>): [string,string | null][];
+  };
+  traffic?: (hour: number) => { since:number;traffic:unknown[] };
+  gauges?: () => Array<{name:string; help:string; samples:[Record<string,string>,number][]}>;
+  apiPaths?: (helpers: import('../services/openapi.service.js').ApiPathHelpers) => Record<string,Record<string,unknown>>;
   subscriptionBase?: () => string | null;
   helpers?: () => object;
+  legacyDatabase?: (db: import('node:sqlite').DatabaseSync) => import('node:sqlite').DatabaseSync;
   ports?: (server: ServerRow) => UsedServerPort[];
   beforeUninstall?: (pluginId: string, names: (items: { name: string }[]) => string) => void;
   describe?: (server: ServerRow) => Record<string, unknown>;
@@ -55,16 +63,10 @@ export interface PanelFeatures {
   install?: (id: number, log: (msg: string) => void) => Promise<unknown>;
   newProtocolNode?: (protocol: string, name: string, address: string) => number;
   prepareProtocol?: (server: ServerRow, protocol: string) => void;
+  supports?: (protocol: string) => boolean;
   handlesCreation?: (data: Record<string, unknown>) => boolean;
   handlesUpdate?: (data: Record<string, unknown>) => boolean;
   beforeDelete?: (server: ServerRow) => void;
 }
 
 export const features: PanelFeatures = { workers: {}, profiles: {} };
-
-// This manifest is metadata only. The runtime cannot opt itself into additional host capabilities.
-const known: Record<string, WorkerProfile> = contract.profiles;
-export function requiresFullBuild(id: string) {
-  const role = Object.hasOwn(known, id) ? known[id].installer : undefined;
-  return (role === 'protocol' && !features.install) || (role === 'collector' && !features.stores?.has(id));
-}

@@ -55,7 +55,7 @@ describe('CORE VLESS', () => {
     expect(sub.status).toBe(201);
     db.prepare('UPDATE subscribers SET suspended = 1 WHERE id = ?').run(sub.body.id);
 
-    const server = db.prepare('SELECT * FROM servers WHERE id = ?').get(node.id) as any;
+    const server = db.prepare('SELECT * FROM server_records WHERE id = ?').get(node.id) as any;
     const client = readClient(active.id);
     expect(isValidUuid(client.client_uuid)).toBe(true);
     expect(client).toMatchObject({ client_ip: '', client_public_key: '', client_private_key: '', preshared_key: null });
@@ -168,9 +168,9 @@ describe('CORE VLESS', () => {
       expect(invalid.body.error).toEqual(expect.any(String));
     }
     // На уже установленной ноде менять протокол нельзя; на чистой (uninstalled) — можно через меню плагина
-    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(node.id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online' WHERE id = ?").run(node.id);
     expect((await admin.api(path, 'PUT', { protocol: 'awg' })).status).toBe(400);
-    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE id = ?").run(node.id);
+    db.prepare("UPDATE vpn_nodes SET status = 'uninstalled' WHERE id = ?").run(node.id);
     const params = {
       reality_sni: 'www.example.org', reality_dest: 'www.example.org:8443', reality_short_ids: ['', 'aabb'], xray_flow: '',
     };
@@ -185,11 +185,11 @@ describe('CORE VLESS', () => {
 
   it('запрашивает применение параметров и откатывает их при ошибке', async () => {
     const node = await createNode();
-    db.prepare("UPDATE servers SET status = 'online', deployed_port = awg_port WHERE id = ?").run(node.id);
+    db.prepare("UPDATE vpn_nodes SET status = 'online', deployed_port = awg_port WHERE id = ?").run(node.id);
     const newSni = 'www.example.org';
     // SSH-путь Xray реализуется в задаче NODES. Здесь проверяем границу маршрута и откат.
     const apply = vi.spyOn(ProvisionService, 'requestApply').mockImplementation(async (id) => {
-      const row = db.prepare('SELECT reality_sni FROM servers WHERE id = ?').get(id);
+      const row = db.prepare('SELECT reality_sni FROM server_records WHERE id = ?').get(id);
       expect(row).toMatchObject({ reality_sni: newSni });
       return { success: false, error: 'ошибка Xray' };
     });

@@ -1,4 +1,5 @@
-import { features, requiresFullBuild } from '../features/index.js';
+import { moduleUnavailable } from './modules.js';
+import { features } from '../features/index.js';
 import { db, transaction } from '../db/index.js';
 import type { PluginManifest } from './official-catalog.js';
 import { HttpError } from '../utils/http.js';
@@ -88,7 +89,6 @@ function assertNoInstalledDependents(pluginId: string): void {
 
 export async function installPlugin(id: string): Promise<CatalogPluginItem> {
   return runPluginExclusive(id, async () => {
-    if (requiresFullBuild(id)) throw new HttpError(409, 'Плагин требует полной сборки панели');
     const { manifest, repo, installed } = getCatalogEntry(id);
     const now = new Date().toISOString();
     assertDependenciesSatisfied(manifest);
@@ -146,10 +146,11 @@ export async function uninstallPlugin(id: string): Promise<void> {
     const inst = db.prepare('SELECT * FROM installed_plugins WHERE id = ?').get(id) as InstalledPluginRow | undefined;
     if (!inst) throw new HttpError(404, 'Плагин не установлен');
     assertNoInstalledDependents(id);
+    if (moduleUnavailable(id)) throw new HttpError(409, 'Сначала восстановите файлы плагина, чтобы проверить его связи');
 
     // Плагин нельзя отключить, пока он используется нодами: сервисы на них остались бы без управления.
-    // Проверка протокольных нод выполняется ядром для любой версии манифеста (builtin или runtime),
-    // а дополнительные блокирующие ноды runtime-плагины сообщают через PluginRuntime.registerUninstallBlocker.
+    // Совместимость с закреплёнными версиями проверяет подключённый модуль. Другие экземпляры
+    // регистрируют свои ограничения через PluginRuntime.registerUninstallBlocker.
     const namesOf = (rows: { name: string }[]) => rows.map((r) => `«${r.name}»`).join(', ');
     const installed = parseStoredManifest(inst.manifest_json);
     features.beforeUninstall?.(id, namesOf);
@@ -180,6 +181,7 @@ export async function uninstallPlugin(id: string): Promise<void> {
     }
 
     await PluginRuntime.removeBundles(id);
+    db.prepare('DELETE FROM plugin_module_legacy WHERE plugin_id=?').run(id);
     db.prepare('DELETE FROM installed_plugins WHERE id = ?').run(id);
     EventService.log('info', 'plugin.uninstalled', `Отключён плагин «${id}»`, undefined, { service:id });
   });

@@ -27,7 +27,7 @@ export function DocumentationView() {
     }
   };
   const words = query.toLocaleLowerCase('ru').trim().split(/\s+/).filter(Boolean);
-  const sections = guideSections.map((section) => ({
+  const sections = guideSections().map((section) => ({
     ...section,
     entries: section.entries.filter(([label, description]) => {
       const text = `${section.title} ${label} ${description}`.toLocaleLowerCase('ru');

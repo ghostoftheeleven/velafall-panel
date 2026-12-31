@@ -1,3 +1,5 @@
+import { features } from '../features/index.js';
+
 export interface OpenApiSpec {
   openapi: '3.1.0';
   info: {
@@ -78,6 +80,8 @@ function jsonBody(schema: Record<string, unknown> = objectSchema, required = tru
   };
 }
 
+export type ApiPathHelpers = {operation: typeof operation; jsonBody: typeof jsonBody};
+
 export function buildOpenApiSpec(panelVersion: string): OpenApiSpec {
   return {
     openapi: '3.1.0',
@@ -85,7 +89,7 @@ export function buildOpenApiSpec(panelVersion: string): OpenApiSpec {
       title: 'Velafall Panel API',
       version: panelVersion,
       description:
-        'HTTP API панели Velafall Panel: управление VPN-нодами, подписчиками, мостами, мониторингом, резервными копиями и плагинами. Авторизация — заголовок Authorization: Bearer <токен>.',
+        'Управление серверами, мониторингом, резервными копиями и подключёнными плагинами. Авторизация — заголовок Authorization: Bearer <токен>.',
     },
     components: {
       securitySchemes: {
@@ -112,18 +116,18 @@ export function buildOpenApiSpec(panelVersion: string): OpenApiSpec {
       '/api/metrics': {
         get: operation('Метрики панели', {
           tag: 'Система',
-          description: 'Сводные показатели в формате Prometheus 0.0.4: процесс, БД, ноды, подписчики, мониторы, задания агента и плагины. Только агрегаты, без секретов; доступно администратору или API-ключу с metrics:read.',
+          description: 'Сводные показатели в формате Prometheus 0.0.4: процесс, БД, серверы, мониторы, задания агента и плагины. Только агрегаты, без секретов; доступно администратору или API-ключу с metrics:read.',
           contentType: 'text/plain',
         }),
       },
       '/api/servers': {
         get: operation('Список серверов', {
           tag: 'Серверы',
-          description: 'Все локальные и партнёрские VPN-ноды с состоянием развёртывания, мониторинга и синхронизации.',
+          description: 'Список серверов, состояние мониторинга и данные подключённых плагинов.',
         }),
         post: operation('Добавление сервера', {
           tag: 'Серверы',
-          description: 'Регистрирует новую ноду и запускает первоначальную установку выбранного VPN-протокола.',
+          description: 'Создаёт запись сервера. Для развёртывания приложений требуется отдельная команда.',
           requestBody: jsonBody(),
         }),
       },
@@ -156,41 +160,7 @@ export function buildOpenApiSpec(panelVersion: string): OpenApiSpec {
           description: 'Сводные ряды метрик нескольких нод для сравнения на одном графике.',
         }),
       },
-      '/api/subscribers': {
-        get: operation('Список подписчиков', {
-          tag: 'Подписчики',
-          description: 'Пользователи VPN с лимитами, сроками действия, устройствами и состоянием архива.',
-        }),
-        post: operation('Создание подписчика', {
-          tag: 'Подписчики',
-          description: 'Создаёт пользователя и при необходимости выдаёт доступ на выбранных нодах.',
-          requestBody: jsonBody(),
-        }),
-      },
-      '/api/subscribers/tariffs': {
-        get: operation('Тарифы подписчиков', {
-          tag: 'Подписчики',
-          description: 'Справочник тарифов: лимиты трафика и сроки действия для массового применения.',
-        }),
-        post: operation('Создание тарифа', {
-          tag: 'Подписчики',
-          requestBody: jsonBody(),
-        }),
-      },
-      '/api/subscribers/bulk-extend': {
-        post: operation('Массовое продление подписчиков', {
-          tag: 'Подписчики',
-          description: 'Продлевает срок действия и обновляет лимиты сразу у группы пользователей.',
-          requestBody: jsonBody(),
-        }),
-      },
-      '/api/subscribers/export.csv': {
-        get: operation('Экспорт подписчиков в CSV', {
-          tag: 'Подписчики',
-          description: 'Табличная выгрузка пользователей без приватных ключей и конфигураций.',
-          contentType: 'text/csv',
-        }),
-      },
+      ...features.apiPaths?.({operation,jsonBody}),
       '/api/providers': {
         get: operation('Провайдеры и платежи', {
           tag: 'Провайдеры',

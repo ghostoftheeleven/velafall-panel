@@ -34,7 +34,7 @@ function verifySha256(buf: Buffer, expectedHex: string, label: string): void {
   }
 }
 
-async function downloadVerifiedBundle(url: string, expectedSha256: string, label: string): Promise<Buffer> {
+export async function downloadVerifiedBundle(url: string, expectedSha256: string, label: string): Promise<Buffer> {
   const allowLoopback = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
   // outboundFetch закрепляет проверенный DNS-ответ за сокетом: отдельная проверка и следующий за ней fetch
   // оставляли окно для DNS rebinding между ними
@@ -59,7 +59,7 @@ function bundleDir(pluginId: string, version: string): string {
   return path.join(pluginsDir, safeSegment(pluginId), safeSegment(version));
 }
 
-function writeAtomic(filePath: string, content: Buffer): void {
+export function writeAtomic(filePath: string, content: Buffer): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tmp = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {

@@ -3,7 +3,7 @@ import { API_BASE, json, request } from '../api/client';
 
 interface Revision { id: number; actor: string; fields: string[]; comment: string; created_at: string }
 const labels: Record<string, string> = {
-  public_url: 'Публичный адрес', client_dns: 'DNS', client_mtu: 'MTU', title: 'Название', description: 'Описание',
+  public_url: 'Публичный адрес', title: 'Название', description: 'Описание',
   update_interval: 'Частота обновления', remind_days: 'Дни до окончания', remind_usage: 'Расход трафика',
   announce: 'Объявление', announce_url: 'Ссылка объявления', support_url: 'Поддержка', support_email: 'Почта',
   web_page_url: 'Сайт', sort_order: 'Сортировка', hide_url: 'Скрытие ссылки', clash_auto: 'Автовыбор',
@@ -11,11 +11,14 @@ const labels: Record<string, string> = {
 const display = (value: unknown) => value === true ? 'Да' : value === false ? 'Нет' : String(value ?? '') || '—';
 const button = 'rounded-lg btn-press border border-line px-3 py-2 text-sm disabled:opacity-50';
 
-export function SettingsHistory({ scope, current, onDraft }: {
+export function SettingsHistory({ scope, current, onDraft, fields }: {
+  fields?: Record<string,string>;
   scope: 'panel' | 'appearance' | 'budgets';
   current: object;
   onDraft: (values: Record<string, unknown>) => void;
 }) {
+  const allowed = (key: string) => !fields || Object.hasOwn(fields,key);
+  const label = (key: string) => fields?.[key] ?? labels[key] ?? key;
   const base = `${API_BASE}/settings/history/${scope}`;
   const [rows, setRows] = useState<Revision[]>([]);
   const [preview, setPreview] = useState<{ row: Revision; values: Record<string, unknown> } | null>(null);
@@ -31,12 +34,13 @@ export function SettingsHistory({ scope, current, onDraft }: {
   };
   const load = () => run(async () => {
     setPreview(null);
-    setRows(await request<Revision[]>(base, {}, 'Не удалось получить историю'));
+    const items = await request<Revision[]>(base, {}, 'Не удалось получить историю');
+    setRows(items.map(row => ({...row,fields:row.fields.filter(allowed)})).filter(row => row.fields.length));
   });
   const select = (row: Revision) => run(async () => {
     setPreview(null);
     const values = await request<Record<string, unknown>>(`${base}/${row.id}`, {}, 'Не удалось открыть версию');
-    setPreview({ row, values });
+    setPreview({ row, values: Object.fromEntries(Object.entries(values).filter(([key]) => allowed(key))) });
     setComment(row.comment);
   });
   const saveComment = () => run(async () => {
@@ -58,14 +62,14 @@ export function SettingsHistory({ scope, current, onDraft }: {
       {rows.map(row => <button key={row.id} type="button" disabled={busy} onClick={() => void select(row)}
         className="block w-full text-left py-2 hover:bg-soft break-words" aria-pressed={preview?.row.id === row.id}>
         <span className="text-xs font-mono text-muted">{new Date(row.created_at).toLocaleString('ru-RU')} · {row.actor}</span>
-        <span className="block">{row.fields.map(f => labels[f] ?? f).join(', ')}</span>
+        <span className="block">{row.fields.map(label).join(', ')}</span>
         {row.comment && <span className="block text-xs text-muted">{row.comment}</span>}
       </button>)}
     </div>
     {preview && <div className="space-y-3 rounded-lg border border-line p-3">
       <p>До изменения от {new Date(preview.row.created_at).toLocaleString('ru-RU')}</p>
       {diff.length ? diff.map(([key, value]) => <div key={key} className="break-all text-xs">
-        <p className="font-medium">{labels[key] ?? key}</p>
+        <p className="font-medium">{label(key)}</p>
         <span className="text-muted">{display(draft[key])}</span> → {display(value)}
       </div>) : <p className="text-muted">Версия совпадает с формой</p>}
       <label className="block text-xs text-muted">Комментарий к изменению

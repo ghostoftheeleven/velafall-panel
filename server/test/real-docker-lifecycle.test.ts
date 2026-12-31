@@ -47,7 +47,7 @@ describe.skipIf(!dockerNodeAvailable)('Жизненный цикл ноды на
   let serverId: number;
   const clients: { id: number; publicKey: string; ip: string }[] = [];
 
-  const server = () => m.db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as any;
+  const server = () => m.db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as any;
   const ssh = (command: string) => m.SshService.executeCommand(m.ProvisionService.getCredentials(server()), command, { timeoutMs: 60000 });
   const awgShow = async () => (await ssh('docker exec amnezia-awg awg show awg0')).stdout as string;
   const containerStart = async () => ((await ssh("docker inspect -f '{{.State.StartedAt}}' amnezia-awg")).stdout as string).trim();
@@ -126,7 +126,7 @@ describe.skipIf(!dockerNodeAvailable)('Жизненный цикл ноды на
   it('переход на 3.x: новые параметры на ноде, клиенты на месте', async () => {
     const params = m.AwgService.generateRandomParams(3);
     const columns = m.paramsToColumns(params);
-    m.db.prepare(`UPDATE servers SET ${Object.keys(columns).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(columns), serverId);
+    m.db.prepare(`UPDATE vpn_nodes SET ${Object.keys(columns).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(columns), serverId);
 
     const result = await m.ProvisionService.requestReinstall(serverId);
 
@@ -142,7 +142,7 @@ describe.skipIf(!dockerNodeAvailable)('Жизненный цикл ноды на
   it('одновременные применения параметров дают один перезапуск контейнера', async () => {
     const restarts = vi.spyOn(m.SshService, 'executeCommand');
     const before = await containerStart();
-    m.db.prepare('UPDATE servers SET jc = 9 WHERE id = ?').run(serverId);
+    m.db.prepare('UPDATE vpn_nodes SET jc = 9 WHERE id = ?').run(serverId);
     restarts.mockClear();
 
     const results = await Promise.all([m.ProvisionService.requestApply(serverId), m.ProvisionService.requestApply(serverId), m.ProvisionService.requestApply(serverId)]);
@@ -157,7 +157,7 @@ describe.skipIf(!dockerNodeAvailable)('Жизненный цикл ноды на
   }, 120000);
 
   it('смена порта пересоздаёт контейнер с новым пробросом UDP-порта', async () => {
-    m.db.prepare('UPDATE servers SET awg_port = 51830 WHERE id = ?').run(serverId);
+    m.db.prepare('UPDATE vpn_nodes SET awg_port = 51830 WHERE id = ?').run(serverId);
 
     const result = await m.ProvisionService.requestApply(serverId);
 

@@ -58,11 +58,11 @@ export function freePort(): Promise<number> {
   });
 }
 
-export async function startPanel(extraEnv: Record<string, string> = {}): Promise<PanelProcess> {
+export async function startPanel(extraEnv: Record<string, string> = {}, legacyProfiles = false): Promise<PanelProcess> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dementia-process-'));
   const port = await freePort();
   let output = '';
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+  const child = spawn(process.execPath, ['--import', 'tsx', legacyProfiles ? 'test/helpers/profile-process.ts' : 'src/index.ts'], {
     cwd: SERVER_DIR,
     env: { ...process.env, VELAFALL_DATA_DIR: dataDir, PORT: String(port), PANEL_USER, PANEL_PASSWORD, ALLOW_INSECURE_FEDERATION: '', ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],

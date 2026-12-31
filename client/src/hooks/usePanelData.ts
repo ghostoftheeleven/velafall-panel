@@ -1,3 +1,4 @@
+import { clearClientModule, syncClientModule } from '../plugins/modules';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLiveUpdates } from '../live';
 import type { AdminUser, Bridge, MigrationStatus, PluginsOverview, Server, Subscriber } from '../types';
@@ -55,7 +56,7 @@ export function usePanelData({ user, initialSelectedServerId = null, withNetwork
       setOffline(false);
       setResourceErrors({});
     }
-    return () => { active.current = null; };
+    return () => { active.current = null; clearClientModule(); };
   }, [identity]);
 
   const wantsNetwork = useRef(withNetwork);
@@ -73,10 +74,39 @@ export function usePanelData({ user, initialSelectedServerId = null, withNetwork
       if (queue === active.current) await queue.inFlight;
       return;
     }
-    queue.inFlight = readPanelResources(admin, scopes, wantsNetwork.current).then(result => {
+    queue.inFlight = readPanelResources(admin, scopes, wantsNetwork.current).then(async result => {
       if (queue !== active.current) return;
-      const { plugins, migration, panelIp, servers, subscribers, bridges, settings, errors, requested } = result;
-      if (plugins) setPlugins(plugins);
+      const { plugins, migration, panelIp, servers, settings, errors, requested } = result;
+      let { subscribers, bridges } = result;
+      if (plugins) {
+        try {
+          const change = await syncClientModule(plugins.module, () => queue === active.current);
+          if (queue !== active.current) return;
+          if (change === 'loaded' && wantsNetwork.current) {
+            // The first request had no module API yet. Do not wait for the next polling interval.
+            const extra = await readPanelResources(admin, new Set(['subscribers','bridges']), true);
+            if (queue !== active.current) return;
+            subscribers = extra.subscribers;
+            bridges = extra.bridges;
+            for (const key of extra.requested) {
+              if (!requested.includes(key)) requested.push(key);
+              if (extra.errors[key]) errors[key] = extra.errors[key];
+              else delete errors[key];
+            }
+          } else if (change === 'cleared') {
+            subscribers = [];
+            bridges = [];
+            requested.push('subscribers','bridges');
+            delete errors.subscribers;
+            delete errors.bridges;
+          }
+          setPlugins(plugins);
+        } catch (error) {
+          if (queue !== active.current) return;
+          setPlugins(plugins);
+          errors.plugins = error instanceof Error ? error.message : 'Не удалось загрузить интерфейс плагина';
+        }
+      }
       if (migration) setMigrationState(migration.state);
       if (panelIp) setPanelIpChange(panelIp.changed ? { known: panelIp.known, detected: panelIp.detected } : null);
       if (servers) {

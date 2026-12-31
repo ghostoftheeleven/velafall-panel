@@ -1,8 +1,8 @@
-# Управление нодами
+# Управление серверами и сервисами
 
 В списке серверов откройте «Действия» и нажмите «Перезагрузить ОС». Та же команда находится в группе опасных действий на странице сервера. В обоих случаях требуется подтверждение с именем сервера.
 
-Старые импорты через `server/src/services/provision.service.ts` ведут в общую библиотеку плагинов `shared/vpn`. Развёртывание реализуют расширения `plugins/amneziawg/panel` и `plugins/vless-reality/panel`. SSH предоставляет `ssh.service.ts`. Установочный скрипт AmneziaWG поставляет официальный runtime-плагин через Protocol Provider `awg` (`getDeployScript()`).
+Сервер создаётся отдельно от профилей. Для SSH и привязки агента достаточно Panel. В описании операций с протоколами далее используются исходники [Plugins](https://github.com/ghostoftheeleven/velafall-plugins) из `shared/vpn`, `plugins/amneziawg/panel` и `plugins/vless-reality/panel`. Протокол выбирают в установленном плагине. Параметры и выбор исполнителя хранятся по ID сервера в `vpn_profiles`. Общую SSH-службу предоставляет Panel. Порядок [установки и обновления](vpn-extensions.md) не требует пересборки.
 
 <a id="rustdesk"></a>
 

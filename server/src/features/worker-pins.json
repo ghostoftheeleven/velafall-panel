@@ -1,0 +1,42 @@
+{
+  "amneziawg": {
+    "commit": "78e3c04b021a8a3b338570182ef0edf173dd239a",
+    "sha256": "bb55916255a9e0a3f1af334f01221ce1268c0fd33b0ddbd88af0995094187d95"
+  },
+  "vless-reality": {
+    "commit": "78e3c04b021a8a3b338570182ef0edf173dd239a",
+    "sha256": "0cf80a66ba66f36e0938742087ed80335538b0b71b484fa5a2843b55bca9a73a"
+  },
+  "rustdesk": {
+    "commit": "78e3c04b021a8a3b338570182ef0edf173dd239a",
+    "sha256": "c256dbca429e5d7b8a8bdf286281c1939547a55bf5cefb9e1b1b16ded3d7adea"
+  },
+  "adguard-home": {
+    "commit": "78e3c04b021a8a3b338570182ef0edf173dd239a",
+    "sha256": "68a473ed71fbc91817a71521aed05ab4daf70a09d2baea3d755722862563b022"
+  },
+  "stalwart-mail": {
+    "commit": "78e3c04b021a8a3b338570182ef0edf173dd239a",
+    "sha256": "bcfc892ac5b0134b639946666d1a04af0a7e2d71e23a97fbdac00f011345571b"
+  },
+  "privatebin": {
+    "commit": "78e3c04b021a8a3b338570182ef0edf173dd239a",
+    "sha256": "35954430426e27d70819881ecbfde5f6bd32238d8b3a96292ce35f116aad9cea"
+  },
+  "librespeed": {
+    "commit": "78e3c04b021a8a3b338570182ef0edf173dd239a",
+    "sha256": "fbf0a95e4a0727bc5825df167df70bcf9885e65d4c73c4df7d50b6cabe0fbc3d"
+  },
+  "midnight-protocol": {
+    "commit": "78e3c04b021a8a3b338570182ef0edf173dd239a",
+    "sha256": "66b5c6cb27b4ccaa762338ba764719b89ce7a22557eef1bd9a0bae88e9df093c"
+  },
+  "sirena": {
+    "commit": "78e3c04b021a8a3b338570182ef0edf173dd239a",
+    "sha256": "1a7ddc461fd3ab0911142dad121f161a284842d3e9a518b5f9485130ccbc3d13"
+  },
+  "caddy-manager": {
+    "commit": "78e3c04b021a8a3b338570182ef0edf173dd239a",
+    "sha256": "b72d43ac46a94546917e718c28815aa0dcfc306c3cfb2bd1ef10e15262b8a01d"
+  }
+}

@@ -2,7 +2,7 @@ import { panelEnv } from '../utils/env.js';
 import crypto from 'node:crypto';
 import { db } from '../db/index.js';
 import { OFFICIAL_CATALOG, OFFICIAL_CATALOG_URL, OFFICIAL_REPO_ID, type PluginCatalogDocument, type PluginManifest } from './official-catalog.js';
-import { validateCatalog, isLoopbackHost, validateRepoUrl } from '../services/plugin-manifest.js';
+import { compareVersions, validateCatalog, isLoopbackHost, validateRepoUrl } from '../services/plugin-manifest.js';
 import { HttpError, readBodyLimited } from '../utils/http.js';
 import { outboundFetch } from '../utils/outbound-fetch.js';
 import { EventService } from '../services/event.service.js';
@@ -68,7 +68,17 @@ function loadRepoPlugins(repo: PluginRepoRow): PluginManifest[] {
   if (repo.cached_catalog) {
     try {
       const doc = JSON.parse(repo.cached_catalog) as PluginCatalogDocument;
-      if (Array.isArray(doc.plugins)) return doc.plugins;
+      if (Array.isArray(doc.plugins)) {
+        // Old releases stripped the module descriptor while validating the catalog.
+        // Repair the offer only. The installed version and its bytes remain pinned.
+        if (repo.id !== OFFICIAL_REPO_ID) return doc.plugins;
+        return doc.plugins.map(plugin => {
+          if (plugin.runtime?.module || !plugin.runtime?.server_url?.startsWith(
+            'https://raw.githubusercontent.com/ghostoftheeleven/velafall-plugins/')) return plugin;
+          const compatible = OFFICIAL_CATALOG.plugins.find(p => p.id === plugin.id && p.runtime?.module);
+          return compatible && compareVersions(plugin.version, compatible.version) <= 0 ? compatible : plugin;
+        });
+      }
     } catch {
       // при повреждённом кэше ниже сработает резерв для официального каталога
     }

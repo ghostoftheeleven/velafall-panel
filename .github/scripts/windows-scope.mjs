@@ -3,11 +3,12 @@ import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const triggers = [
-  /^scripts\/(prepare-extensions|extension-package|extensions)\.mjs$/,
+  /^scripts\/(modules|build-core|check-core|prepare-extensions|extension-package|extensions)\.mjs$/,
   /\.ps1$/i,
   /^(install\.sh|\.nvmrc|\.gitattributes)$/,
   /^(client|server)\/(package(-lock)?\.json|tsconfig[^/]*\.json|\.npmrc|vite\.config\.ts)$/,
   /^server\/(test\/install\/|src\/(cli|db)\/)/,
+  /^server\/src\/plugins\/(modules|module-host|catalog\.snapshot)\./,
   /^server\/src\/(config|utils\/env|scripts\/update-panel)\./,
   /^server\/src\/services\/(sirena-store|panel-archive)([.-]|$)/,
   /^server\/src\/(services|routes|middleware|utils)\/(([^/]*-)?backups?|restore|migration|secrets|version|update)([.-]|$)/,

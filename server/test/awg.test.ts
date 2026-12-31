@@ -54,6 +54,7 @@ describe('накопление трафика', () => {
   it('прибавляет прирост и переживает сброс счётчиков интерфейса', () => {
     const server = db.prepare("INSERT INTO servers (name, host, status) VALUES ('t', '1.1.1.1', 'online')").run();
     const serverId = Number(server.lastInsertRowid);
+    db.prepare("INSERT INTO vpn_profiles(server_id,status) VALUES (?,'online')").run(serverId);
     db.prepare(
       "INSERT INTO clients (server_id, name, client_ip, client_public_key, client_private_key) VALUES (?, 'c', '10.8.0.2', 'PUB', 'PRIV')"
     ).run(serverId);

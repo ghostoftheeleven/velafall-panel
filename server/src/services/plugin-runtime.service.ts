@@ -1,6 +1,7 @@
 import type { ServiceEndpoint, LocalEndpoints } from '../plugins/sdk.js';
 import { activePlugins } from '../plugins/installed.js';
-import { features, requiresFullBuild } from '../features/index.js';
+import { assignModule, legacyModule, moduleUnavailable, prepareModule, unloadModules } from '../plugins/modules.js';
+import { features } from '../features/index.js';
 import {
   getClientBundlePath, prepareBundles, pruneOtherVersions, readServerModule, removeBundles, restoreBundles, type SavedBundles,
 } from '../plugins/bundles.js';
@@ -103,7 +104,6 @@ export class PluginRuntime {
     access: PluginRuntimeAccess = {},
     saved?: SavedBundles,
   ): Promise<void> {
-    if (requiresFullBuild(pluginId)) throw new HttpError(409, 'Плагин требует полной сборки панели');
     const bundles = await prepareBundles(pluginId, version, runtime, saved);
     let staged: PluginInstance | null = null;
     try {
@@ -112,7 +112,10 @@ export class PluginRuntime {
         staged = await this.stagePlugin(pluginId, version, runtime, access);
         if (!staged) throw new HttpError(500, `Серверный модуль плагина ${pluginId} не найден после установки`);
       }
-      bundles.commit(persistManifest);
+      bundles.commit(() => {
+        staged?.modulePackage?.persist();
+        persistManifest?.();
+      });
     } catch (err) {
       try { await staged?.unload(); }
       finally { bundles.rollback(); }
@@ -134,16 +137,24 @@ export class PluginRuntime {
   private static async activatePlugin(pluginId: string, state: PluginInstance): Promise<void> {
     const previous = loaded.get(pluginId);
     loaded.set(pluginId, state);
+    assignModule(pluginId, state.modulePackage);
     if (previous) await previous.unload();
     await state.lifecycle('onEnable');
   }
 
   private static async stagePlugin(pluginId: string, version: string, runtime: PluginRuntimeSpec, access: PluginRuntimeAccess = {}): Promise<PluginInstance | null> {
-    if (requiresFullBuild(pluginId)) throw new HttpError(409, 'Плагин требует полной сборки панели');
     const mod = await readServerModule(pluginId, version, runtime);
     if (!mod) return null;
     const state = new PluginInstance(pluginId, version, () => this.stopping);
     try {
+      const spec = runtime.module ?? legacyModule(pluginId);
+      if (spec) {
+        if (runtime.module && !['protocols','lifecycle','db','ssh'].every(p => access.permissions?.some(k => k === p))) {
+          throw new HttpError(403, 'У модуля нет необходимых разрешений');
+        }
+        state.modulePackage = await prepareModule(spec);
+        state.legacyModule = !runtime.module;
+      }
       await registerPlugin(state, mod, access,
         server => new Set(getUsedPortsForServer(server, pluginId).map(item => item.port)),
         serverId => this.localEndpoints(serverId, pluginId));
@@ -156,6 +167,7 @@ export class PluginRuntime {
 
   static async unloadPlugin(pluginId: string): Promise<void> {
     const existing = loaded.get(pluginId);
+    assignModule(pluginId);
     if (!existing) return;
     loaded.delete(pluginId);
     await existing.unload();
@@ -416,14 +428,13 @@ export class PluginRuntime {
     const ids = db.prepare('SELECT id FROM installed_plugins WHERE enabled = 1 ORDER BY rowid').all() as { id: string }[];
     const current = db.prepare('SELECT version, manifest_json FROM installed_plugins WHERE id = ? AND enabled = 1');
     for (const { id } of ids) {
-      if (requiresFullBuild(id)) continue;
       if (this.stopping) return;
       try {
         await runPluginExclusive(id, async () => {
           // Пока запускался соседний модуль, администратор мог сменить версию или удалить плагин.
           if (this.stopping) return;
           const row = current.get(id) as { version: string; manifest_json: string } | undefined;
-          if (!row || loaded.get(id)?.version === row.version) return;
+          if (!row || moduleUnavailable(id) || loaded.get(id)?.version === row.version) return;
           const manifest = JSON.parse(row.manifest_json) as Partial<PluginManifest>;
           if (!manifest.runtime?.server_url || !manifest.runtime.server_sha256) return;
           // При переносе локальные файлы восстанавливаются из БД до обращения в сеть.
@@ -448,6 +459,7 @@ export class PluginRuntime {
   static async shutdown(): Promise<void> {
     const instances = [...loaded.values()];
     loaded.clear();
+    unloadModules();
     // Зависший dispose одного модуля не мешает остальным освободить свои ресурсы.
     await Promise.all(instances.map(state => state.unload(true)));
     await PluginInstance.waitForRetired();

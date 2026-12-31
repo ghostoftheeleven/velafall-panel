@@ -72,7 +72,7 @@ describe.skipIf(!dockerNodeAvailable)('Сервер с уже установле
     { name: 'Ноутбук Боба', ip: '10.8.1.3', publicKey: '', suffix: '' }, // AllowedIPs без маски
   ];
 
-  const server = () => m.db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as any;
+  const server = () => m.db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as any;
   const ssh = (command: string) => m.SshService.executeCommand(m.ProvisionService.getCredentials(server()), command, { timeoutMs: 60000 });
   const containerStart = () => tryNodeDocker(['inspect', '-f', '{{.State.StartedAt}}', 'amnezia-awg']).trim();
 
@@ -200,7 +200,7 @@ describe.skipIf(!dockerNodeAvailable)('Сервер с уже установле
 
   it('смена параметров перезапускает контейнер, start.sh поднимает интерфейс из обновлённого конфига', async () => {
     const before = containerStart();
-    m.db.prepare('UPDATE servers SET jc = 7 WHERE id = ?').run(serverId);
+    m.db.prepare('UPDATE vpn_nodes SET jc = 7 WHERE id = ?').run(serverId);
 
     const result = await m.ProvisionService.requestApply(serverId);
 

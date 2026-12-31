@@ -98,6 +98,7 @@ async function cmdSsl(flags: Record<string, string>): Promise<void> {
   const { initDatabase, getSetting } = await import('../db/index.js');
   const { SslService } = await import('../services/ssl.service.js');
   const { detectPublicIpv4 } = await import('../utils/net.js');
+  await (await import('../plugins/modules.js')).preflightModules();
   initDatabase();
 
   const mode = requireFlag(flags, 'mode');
@@ -175,6 +176,7 @@ async function cmdUrl(flags: Record<string, string>): Promise<void> {
   const { initDatabase, getSetting, setSetting } = await import('../db/index.js');
   const { SslService } = await import('../services/ssl.service.js');
   const { formatEndpointHost } = await import('../utils/net.js');
+  await (await import('../plugins/modules.js')).preflightModules();
   initDatabase();
 
   const host = requireFlag(flags, 'host');
@@ -232,6 +234,7 @@ async function main(): Promise<void> {
     case 'resume': {
       const { initDatabase } = await import('../db/index.js');
       const { MigrationService } = await import('../services/migration.service.js');
+      await (await import('../plugins/modules.js')).preflightModules();
       initDatabase();
       MigrationService.cancel();
       console.log('Состояние переноса сброшено: панель работает в обычном режиме. Перезапустите службу: systemctl restart velafall');

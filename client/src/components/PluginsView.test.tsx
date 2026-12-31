@@ -87,6 +87,17 @@ describe('PluginsView', () => {
     });
   });
 
+  it('даёт восстановить файлы действующей версии без удаления данных плагина', async () => {
+    const item = {...sampleOverview.catalog[0],installed:true,enabled:true,module_unavailable:true,installed_version:'1.0.0'};
+    const changed = renderCatalog({overview:{...sampleOverview,catalog:[item],installed_ids:[item.id]}});
+    fireEvent.click(await screen.findByText('Ошибка загрузки'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Сохранённые профили остаются в базе');
+    fireEvent.click(screen.getByRole('button',{name:'Восстановить файлы'}));
+    await waitFor(() => expect(changed).toHaveBeenCalledWith('all'));
+    expect(api.installPlugin).toHaveBeenCalledWith(item.id);
+    expect(api.uninstallPlugin).not.toHaveBeenCalled();
+  });
+
   it('показывает разрешения SDK v6 в доступной кнопке карточки', async () => {
     const overview: PluginsOverview = { ...sampleOverview, catalog: [{
       ...sdk5Plugin, sdk_version: 6,

@@ -39,7 +39,7 @@ afterEach(() => {
 function vlessNode(overrides: Record<string, unknown> = {}): number {
   const id = insertServer({ name: 'VLESS Нидерланды', host: NODE_IP, awgPort: 443 });
   const params = { ...generateVlessParams(), xhttp_path: '/abc123', ...overrides };
-  db.prepare(`UPDATE servers SET protocol = 'vless', container_name = 'dementia-xray', conf_path = '/opt/dementia-xray/config.json',
+  db.prepare(`UPDATE vpn_nodes SET protocol = 'vless', container_name = 'dementia-xray', conf_path = '/opt/dementia-xray/config.json',
     reality_sni = ?, reality_dest = ?, reality_short_ids = ?, xray_flow = ?, xray_fingerprint = ?, xray_transport = ?,
     xhttp_path = ?, xhttp_mode = ? WHERE id = ?`).run(
     'dl.google.com', 'dl.google.com:443', JSON.stringify(['0123456789abcdef']), params.xray_flow, params.xray_fingerprint,
@@ -48,13 +48,13 @@ function vlessNode(overrides: Record<string, unknown> = {}): number {
 }
 
 function withCdn(id: number, extra: Record<string, unknown> = {}) {
-  db.prepare(`UPDATE servers SET cdn_enabled = 1, cdn_domain = ?, cdn_port = 8443, cdn_zone = ?, cdn_record = ?, cdn_origin_ip = ?,
+  db.prepare(`UPDATE vpn_nodes SET cdn_enabled = 1, cdn_domain = ?, cdn_port = 8443, cdn_zone = ?, cdn_record = ?, cdn_origin_ip = ?,
     cdn_cert = ?, cdn_key = ?, cdn_address = ? WHERE id = ?`).run(
     DOMAIN, ZONE, RECORD, NODE_IP, cert.cert, encryptSecret(cert.private), (extra.address as string) ?? null, id);
 }
 
 function row(id: number): any {
-  return db.prepare('SELECT * FROM servers WHERE id = ?').get(id);
+  return db.prepare('SELECT * FROM server_records WHERE id = ?').get(id);
 }
 
 /** Подмена API Cloudflare: записывает вызовы и ведёт одну A-запись */
@@ -119,7 +119,7 @@ describe('параметры XHTTP', () => {
 
   it('«Сгенерировать новые» не меняет транспорт и режим', async () => {
     const id = vlessNode({ xray_transport: 'xhttp', xhttp_mode: 'stream-one' });
-    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'uninstalled' WHERE id = ?").run(id);
     const res = await admin.api(`/api/servers/${id}/randomize-params`, 'POST');
     expect(res.status).toBe(200);
     expect(vlessParamsFromRow(row(id))).toMatchObject({ xray_transport: 'xhttp', xhttp_mode: 'stream-one' });
@@ -128,7 +128,7 @@ describe('параметры XHTTP', () => {
 
   it('PUT меняет транспорт с проверкой формата', async () => {
     const id = vlessNode();
-    db.prepare("UPDATE servers SET status = 'uninstalled' WHERE id = ?").run(id);
+    db.prepare("UPDATE vpn_nodes SET status = 'uninstalled' WHERE id = ?").run(id);
     expect((await admin.api(`/api/servers/${id}`, 'PUT', { xhttp_path: '/bad path' })).status).toBe(400);
     const ok = await admin.api(`/api/servers/${id}`, 'PUT', { xray_transport: 'xhttp', xhttp_mode: 'stream-up' });
     expect(ok.status).toBe(200);
@@ -158,9 +158,9 @@ describe('вход через CDN: конфиг ноды и подписка', (
   it('без сертификата или при выключенном входе второго inbound нет', () => {
     const id = vlessNode();
     withCdn(id);
-    db.prepare('UPDATE servers SET cdn_enabled = 0 WHERE id = ?').run(id);
+    db.prepare('UPDATE vpn_nodes SET cdn_enabled = 0 WHERE id = ?').run(id);
     expect(JSON.parse(XrayService.generateServerConfig(row(id), [])).inbounds).toHaveLength(2);
-    db.prepare('UPDATE servers SET cdn_enabled = 1, cdn_key = NULL WHERE id = ?').run(id);
+    db.prepare('UPDATE vpn_nodes SET cdn_enabled = 1, cdn_key = NULL WHERE id = ?').run(id);
     expect(JSON.parse(XrayService.generateServerConfig(row(id), [])).inbounds).toHaveLength(2);
   });
 
@@ -243,7 +243,7 @@ describe('CdnService.enable / disable', () => {
     const oldSuccess = { id: 'd'.repeat(32), type: 'A', name: 'old2.example.com', content: NODE_IP, proxied: true, ttl: 1 };
     const records = new Map<string, any>([[oldFailing.id, { ...oldFailing }], [oldSuccess.id, { ...oldSuccess }]]);
     for (const [id, old] of [[failingId, oldFailing], [successId, oldSuccess]] as const) {
-      db.prepare(`UPDATE servers SET cdn_enabled = 1, cdn_domain = ?, cdn_port = 8443, cdn_zone = ?, cdn_record = ?, cdn_origin_ip = ?,
+      db.prepare(`UPDATE vpn_nodes SET cdn_enabled = 1, cdn_domain = ?, cdn_port = 8443, cdn_zone = ?, cdn_record = ?, cdn_origin_ip = ?,
         cdn_cert = ?, cdn_key = ? WHERE id = ?`).run(old.name, ZONE, old.id, NODE_IP, cert.cert, encryptSecret(cert.private), id);
     }
 
@@ -375,7 +375,7 @@ describe('CdnService.enable / disable', () => {
   it('продление: сертификат, срок которого подходит к концу, перевыпускается и уходит на ноду', async () => {
     const id = vlessNode();
     withCdn(id);
-    db.prepare("UPDATE servers SET cdn_expires_at = ? WHERE id = ?").run(new Date(Date.now() + 5 * 86400000).toISOString(), id);
+    db.prepare("UPDATE vpn_nodes SET cdn_expires_at = ? WHERE id = ?").run(new Date(Date.now() + 5 * 86400000).toISOString(), id);
     setSetting('cf_token', encryptSecret('cf-secret-token'));
     setSetting('ssl_email', 'admin@example.com');
     const issue = vi.spyOn(SslService, 'obtainDns01Certificate').mockResolvedValue({ cert: cert.cert, key: cert.private });

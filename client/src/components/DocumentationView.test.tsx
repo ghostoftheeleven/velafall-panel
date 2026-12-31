@@ -75,7 +75,7 @@ describe('Покрытие документации разделами и эле
         `Для новой вкладки "${label}" в Navbar требуется осознанное сопоставление с секцией документации в TAB_TO_SECTION_ID`
       ).toBeDefined();
 
-      const section = guideSections.find((s) => s.id === expectedSectionId);
+      const section = guideSections().find((s) => s.id === expectedSectionId);
       expect(section, `Секция "${expectedSectionId}" для вкладки "${label}" должна существовать в guideSections`).toBeDefined();
       expect(section!.entries.length, `Секция "${expectedSectionId}" не должна иметь пустой список entries`).toBeGreaterThan(0);
     }
@@ -84,7 +84,7 @@ describe('Покрытие документации разделами и эле
   it('ID всех секций уникальны, а подписи пунктов внутри каждой секции не повторяются (без учёта пробелов и регистра)', () => {
     const sectionIds = new Set<string>();
 
-    for (const section of guideSections) {
+    for (const section of guideSections()) {
       expect(sectionIds.has(section.id), `ID секции "${section.id}" не уникален`).toBe(false);
       sectionIds.add(section.id);
 

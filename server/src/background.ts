@@ -19,8 +19,7 @@ const HOUR = 60 * MINUTE;
 
 export function startBackgroundTasks() {
   const scheduler = new Scheduler(() => MigrationService.isBackgroundPaused());
-  if (features.background) features.background(scheduler); // ABI 1 also schedules the host sampler.
-  else scheduler.loop(5_000, 30_000, '[MONITOR]', () => monitorMachines(() => scheduler.stopped));
+  scheduler.loop(5_000, 30_000, '[MONITOR]', () => monitorMachines(() => scheduler.stopped));
 
   scheduler.every(15_000, '[AGENT]', async () => checkAgentConnections());
   scheduler.loop(12_000, 15_000, '[UPTIME] Ошибка цикла проверок:', () => UptimeService.runDueChecks());
@@ -31,7 +30,6 @@ export function startBackgroundTasks() {
   scheduler.loop(90_000, 15 * MINUTE, '[PROVIDERS] Ошибка напоминаний об оплате:', () => ProviderService.tick());
 
   scheduler.every(HOUR, '[MAINTENANCE] Ошибка часовой очистки:', async () => {
-    db.exec("DELETE FROM node_month_usage WHERE month < strftime('%Y-%m','now')");
     db.prepare("DELETE FROM host_metrics WHERE sampled_at < unixepoch('now','-7 days')").run();
     features.maintenance?.();
     AuthService.cleanupExpiredSessions();

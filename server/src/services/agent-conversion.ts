@@ -1,5 +1,5 @@
 import { heartbeatOnline } from '../monitoring/heartbeat.js';
-import { features } from '../features/index.js';
+import { workerPin } from './service-workers.js';
 import { inspectWindows, windowsCommand } from './agent-windows-installer.js';
 import { compareVersions } from './version.service.js';
 import { needsLegacyUpgrade, sshUpgrades, upgradingViaSsh, type UpgradeProgress } from './agent-upgrade-state.js';
@@ -28,7 +28,7 @@ const conversions = new Map<number, Progress>();
 const activeHosts = new Set<number>();
 
 function readServer(id: number) {
-  const row = db.prepare('SELECT * FROM servers WHERE id=? AND remote_panel_id IS NULL').get(id) as ServerRow | undefined;
+  const row = db.prepare('SELECT * FROM server_records WHERE id=? AND remote_panel_id IS NULL').get(id) as ServerRow | undefined;
   if (!row) throw new HttpError(404, 'Локальный сервер не найден');
   return row;
 }
@@ -36,7 +36,7 @@ function readServer(id: number) {
 // A plain SSH server has no protocol worker to enable. A monitoring-only
 // association must never be treated as conversion of an installed plugin.
 export function managedServers() {
-  const rows = db.prepare(`SELECT s.id FROM server_inventory i JOIN servers s ON s.id=i.server_id JOIN hosts h ON h.id=i.agent_id
+  const rows = db.prepare(`SELECT s.id FROM server_inventory i JOIN server_records s ON s.id=i.server_id JOIN hosts h ON h.id=i.agent_id
     WHERE h.kind='agent' AND h.revoked_at IS NULL AND s.remote_panel_id IS NULL AND
     (s.agent_plugin_id IS NOT NULL OR (s.deployed_port IS NULL AND h.management_enabled=1))`).all();
   return new Set(rows.map(row => Number(row.id)));
@@ -120,7 +120,7 @@ async function convert(server: ServerRow, origin: string, pluginId: string | und
       ensureCurrent(server);
       if (db.prepare("SELECT 1 FROM agent_jobs WHERE host_id=? AND (state IN ('queued','running') OR (state='unknown' AND expires_at>?))")
         .get(id, Date.now())) throw new HttpError(409, 'Дождитесь завершения заданий агента');
-      if (pluginId && db.prepare('SELECT 1 FROM servers WHERE host_id=? AND agent_plugin_id=? AND id<>?').get(id, pluginId, server.id)) {
+      if (pluginId && db.prepare('SELECT 1 FROM server_records WHERE host_id=? AND agent_plugin_id=? AND id<>?').get(id, pluginId, server.id)) {
         throw new HttpError(409, 'Исполнитель уже назначен другому серверу');
       }
       const ready = () => AgentJobs.connected(id) && AgentJobs.managed(id) && (!pluginId || AgentJobs.supports(id, pluginId)) &&
@@ -136,7 +136,7 @@ async function convert(server: ServerRow, origin: string, pluginId: string | und
         if (pluginId && !automatic && !AgentJobs.automatic(id)) {
           ensureCurrent(server);
           progress.message = 'Установка исполнителя плагина';
-          const pin = features.workers[pluginId];
+          const pin = workerPin(pluginId);
           const args = [pluginId, pin.sha256, pin.commit].map(shellQuote).join(' ');
           const result = await exec(sudo + '/usr/local/bin/velafall-agent-helper enable-plugin ' + args, {timeoutMs:90000, maxOutputBytes:65536});
           if (result.code !== 0) throw new HttpError(502, 'Исполнитель не установлен. Проверьте Python 3 и доступ ноды к raw.githubusercontent.com.');

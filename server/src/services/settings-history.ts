@@ -1,9 +1,10 @@
+import { features } from '../features/index.js';
 import { db } from '../db/index.js';
 import { HttpError } from '../utils/http.js';
 import { decryptSecret, encryptSecret } from './secrets.service.js';
 
 const fields = {
-  panel: ['public_url', 'client_dns', 'client_mtu'],
+  get panel() { return ['public_url', ...(features.settings?.fields ?? [])]; },
   appearance: ['title', 'description', 'update_interval', 'remind_days', 'remind_usage', 'announce', 'announce_url',
     'support_url', 'support_email', 'web_page_url', 'sort_order', 'hide_url', 'clash_auto'],
   budgets: ['RUB', 'USD', 'EUR'],

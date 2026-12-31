@@ -26,7 +26,8 @@ test('Windows CI проверяет весь диапазон, включая п
   let prev = commit('package.json', '{"version":"1.0.1"}');
   assert.equal(mode(base, prev, cwd), 'quick');
   for (const file of ['install.ps1', 'server/src/scripts/update-panel.sh', 'server/src/services/update.service.ts',
-    'server/src/db/index.ts', 'server/src/services/migration-import.service.ts', 'server/src/services/s3-backup-storage.ts',
+    'server/src/db/index.ts', 'server/src/db/profile-migration.ts', 'server/src/plugins/modules.ts',
+    'server/src/plugins/catalog.snapshot.json', 'server/src/services/migration-import.service.ts', 'server/src/services/s3-backup-storage.ts',
     'server/src/services/sirena-store.ts', 'server/src/services/panel-archive.service.ts','server/src/services/panel-archive.worker.ts',
     'server/src/config.ts', 'server/package-lock.json', 'server/test/install/windows.ps1']) {
     const next = commit(file);

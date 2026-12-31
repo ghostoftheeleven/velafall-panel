@@ -38,6 +38,7 @@ describe('токены партнёров', () => {
 describe('активность клиентов партнёра на ноде', () => {
   it('клиент активен, только пока доступ включён, нода не отозвана и владелец не заблокировал', () => {
     const server = Number(db.prepare("INSERT INTO servers (name, host, status) VALUES ('n', '1.1.1.1', 'online')").run().lastInsertRowid);
+    db.prepare("INSERT INTO vpn_profiles(server_id,status) VALUES (?,'online')").run(server);
     const { hash, hint } = generatePartnerToken();
     const partner = Number(db.prepare("INSERT INTO partners (name, token_hash, token_hint) VALUES ('q', ?, ?)").run(hash, hint).lastInsertRowid);
     db.prepare('INSERT INTO partner_nodes (partner_id, server_id) VALUES (?, ?)').run(partner, server);

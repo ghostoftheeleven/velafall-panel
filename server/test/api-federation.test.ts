@@ -34,7 +34,7 @@ describe('API: Федерация и партнёрский доступ (инт
     });
     const s = await res.json();
     serverId = s.id;
-    db.prepare("UPDATE servers SET status = 'online' WHERE id = ?").run(serverId);
+    db.prepare("UPDATE vpn_nodes SET status = 'online' WHERE id = ?").run(serverId);
   });
 
   afterAll(async () => {
@@ -214,10 +214,11 @@ describe('API: Федерация и партнёрский доступ (инт
     // Нода партнёрской панели: хранится локально без SSH-доступа
     const panel = Number(db.prepare("INSERT INTO remote_panels (name, base_url, token) VALUES ('p1', 'https://p1.example.com', 't')").run().lastInsertRowid);
     const remoteNode = Number(db.prepare(`
-      INSERT INTO servers (name, host, ssh_port, awg_port, status, protocol, remote_panel_id)
-      VALUES ('remote-node', '192.0.2.200', 22, 51820, 'online', 'awg', ?)
+      INSERT INTO servers (name, host, ssh_port, remote_panel_id)
+      VALUES ('remote-node', '192.0.2.200', 22, ?)
     `).run(panel).lastInsertRowid);
-    db.prepare('INSERT INTO partner_nodes (partner_id, server_id) VALUES (?, ?)').run(partnerId, remoteNode);
+    db.prepare("INSERT INTO vpn_profiles(server_id,status) VALUES (?,'online')").run(remoteNode);
+        db.prepare('INSERT INTO partner_nodes (partner_id, server_id) VALUES (?, ?)').run(partnerId, remoteNode);
 
     const nodesRes = await testEnv.request('/api/federation/v1/nodes', { headers: fedHeaders });
     expect(nodesRes.status).toBe(200);

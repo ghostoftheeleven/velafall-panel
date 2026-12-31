@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { features } from '../features/index.js';
 import { db, getSetting } from '../db/index.js';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { listBackupOperations } from '../services/backup-operations.js';
@@ -22,8 +23,7 @@ overviewRouter.get('/', (req: AuthenticatedRequest, res) => {
       ({ name, days_left, next_due, amount, currency, annual: pay_month !== null }));
   res.json({
     hour,
-    since: Number(getSetting('traffic_since')),
-    traffic: db.prepare('SELECT hour,rx,tx FROM traffic_hours WHERE hour BETWEEN ? AND ? ORDER BY hour').all(hour - 719, hour),
+    ...(features.traffic?.(hour) ?? {since:0,traffic:[]}),
     payments,
     monitors: db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE status='up') AS up
       FROM uptime_monitors WHERE enabled=1`).get(),

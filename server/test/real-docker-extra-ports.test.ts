@@ -40,8 +40,8 @@ describe.skipIf(!available)('Запасные порты на реальной �
     // /dev/udp — возможность bash, а оболочка SSH-сеанса может быть другой
     run(PEER_SSH, `bash -c 'for i in $(seq 1 ${count}); do echo probe-$i > /dev/udp/${nodeIp}/${port}; done'; sleep 1`);
   const setPorts = (ports: number[]) =>
-    m.db.prepare('UPDATE servers SET extra_ports = ? WHERE id = ?').run(ports.length ? JSON.stringify(ports) : null, serverId);
-  const row = () => m.db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId);
+    m.db.prepare('UPDATE vpn_nodes SET extra_ports = ? WHERE id = ?').run(ports.length ? JSON.stringify(ports) : null, serverId);
+  const row = () => m.db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId);
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dementia-docker-ports-'));
@@ -107,7 +107,7 @@ describe.skipIf(!available)('Запасные порты на реальной �
   }, 60000);
 
   it('применение параметров перезапускает контейнер — запасные порты продолжают работать, сверка подтверждает правила', async () => {
-    m.db.prepare('UPDATE servers SET jc = 7 WHERE id = ?').run(serverId);
+    m.db.prepare('UPDATE vpn_nodes SET jc = 7 WHERE id = ?').run(serverId);
     expect((await m.ProvisionService.requestApply(serverId)).success).toBe(true);
     expect(m.ExtraPortsService.activePorts(row())).toEqual([4443, 5353]);
     const before = await received();

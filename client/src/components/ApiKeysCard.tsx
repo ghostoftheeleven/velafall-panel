@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, Key, Loader2, Plus, Trash2 } from 'lucide-react';
+import { profile } from '#profile/index';
 import type { ApiKeyInfo, ApiKeyScope } from '../types';
 import { api } from '../api';
 import { copyToClipboard } from '../utils';
@@ -23,7 +24,9 @@ export const ApiKeysCard: React.FC = () => {
   const { toast, confirm } = useFeedback();
   const [keys, setKeys] = useState<ApiKeyInfo[]>([]);
   const [name, setName] = useState('');
-  const [scopes, setScopes] = useState<ApiKeyScope[]>(['subscribers:read', 'subscribers:write']);
+  const available = ALL_SCOPES.filter(scope => !scope.startsWith('subscribers:') || !!profile.extensionFor);
+  const [selection, setScopes] = useState<ApiKeyScope[]>(profile.extensionFor ? ['subscribers:read', 'subscribers:write'] : ['servers:read']);
+  const scopes = selection.filter(scope => available.includes(scope));
   const [busy, setBusy] = useState(false);
   const [createdKey, setCreatedKey] = useState<{ name: string; key: string } | null>(null);
 
@@ -144,7 +147,7 @@ export const ApiKeysCard: React.FC = () => {
           </button>
         </div>
         <div className="flex flex-wrap gap-3">
-          {ALL_SCOPES.map((scope) => (
+          {available.map((scope) => (
             <label key={scope} className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer">
               <input
                 type="checkbox"

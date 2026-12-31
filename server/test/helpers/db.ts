@@ -56,7 +56,16 @@ export function insertServer(options: InsertServerOptions = {}): number {
     AwgService.generatePresharedKey(),
     ...Object.values(params),
   ];
-  const result = db.prepare(`INSERT INTO servers (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(...(values as any[]));
+  const fields = Object.fromEntries(columns.map((name,i) => [name,values[i]]));
+  const split = db.prepare("SELECT 1 FROM sqlite_master WHERE name='vpn_profiles'").get();
+  const machine = split ? ['name','host','ssh_user','ssh_password','host_key'] : columns;
+  const result = db.prepare(`INSERT INTO servers (${machine.join(', ')}) VALUES (${machine.map(() => '?').join(', ')})`)
+    .run(...machine.map(name => fields[name]) as any[]);
+  if (split) {
+    const profile = columns.filter(name => !machine.includes(name));
+    db.prepare(`INSERT INTO vpn_profiles (server_id,${profile.join(',')}) VALUES (?,${profile.map(() => '?').join(',')})`)
+      .run(result.lastInsertRowid,...profile.map(name => fields[name]) as any[]);
+  }
   return Number(result.lastInsertRowid);
 }
 
@@ -94,5 +103,6 @@ export function insertSubscriber(options: { name?: string; enabled?: number; tra
 }
 
 export function getServer(id: number): any {
-  return db.prepare('SELECT * FROM servers WHERE id = ?').get(id);
+  const table = db.prepare("SELECT 1 FROM sqlite_master WHERE name='server_records'").get() ? 'server_records' : 'servers';
+  return db.prepare('SELECT * FROM ' + table + ' WHERE id = ?').get(id);
 }

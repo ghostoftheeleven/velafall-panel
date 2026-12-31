@@ -56,7 +56,7 @@ if (out) process.stdout.write(out + (out.endsWith('\\n') ? '' : '\\n'));
 process.exit(code);
 `, { mode: 0o700 });
   fs.writeFileSync(path.join(dir, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
-  const result = spawnSync('bash', [path.resolve('src/scripts/update-awg.sh')], {
+  const result = spawnSync('bash', [path.resolve(process.env.VELAFALL_TEST_PLUGINS!, 'plugins/amneziawg/panel/scripts/update-awg.sh')], {
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, DOCKER_TEST_STATE: stateFile,
       AWG_CONTAINER: 'amnezia-awg', AWG_PORT: '51820', AWG_MODE: options.mode ?? 'update' }, encoding: 'utf8', timeout: 60000,
   });

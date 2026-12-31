@@ -35,7 +35,7 @@ async function installHookedRuntimePlugin(): Promise<void> {
     ctx.db.prepare('UPDATE servers SET rustdesk_public_key = NULL WHERE id = ?').run(server.id);
   });
   ctx.router.get('/used/:id', (req, res) => {
-    const server = ctx.db.prepare('SELECT * FROM servers WHERE id = ?').get(Number(req.params.id));
+    const server = ctx.db.prepare('SELECT * FROM server_records WHERE id = ?').get(Number(req.params.id));
     res.json({ used: server ? [...ctx.getUsedPorts(server)] : [] });
   });
 }\n`;
@@ -81,7 +81,7 @@ describe('RustDesk как внешний runtime-плагин: универса�
   it('резервирует порты, исключает их из ctx.getUsedPorts самого плагина, отдаёт бейдж, блокирует удаление и вызывает teardown ноды', async () => {
     const serverId = insertServer({ name: 'rd-runtime-node', status: 'uninstalled' });
     db.prepare('UPDATE servers SET rustdesk_public_key = ? WHERE id = ?').run('test-public-key', serverId);
-    const row = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as any;
+    const row = db.prepare('SELECT * FROM server_records WHERE id = ?').get(serverId) as any;
 
     expect(PluginRuntime.getReservedPorts(row)).toEqual([21115, 21116, 21117]);
     // Для самого RustDesk его порты не считаются чужим конфликтом

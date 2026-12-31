@@ -319,7 +319,8 @@ it('создаёт ноду для сервисов без SSH и отдельн
       name:'Services',host:'services.example.org',agent_host_id:id,agent_plugin_id:'privatebin',
     },tls);
     expect(node.status).toBe(201);
-    expect(getServer(node.body.id)).toMatchObject({host_id:id,agent_plugin_id:null,ssh_password:null,ssh_key:null});
+    expect(getServer(node.body.id)).toMatchObject({host_id:id,agent_plugin_id:null,ssh_password:null,ssh_key:null,protocol:''});
+    expect(db.prepare('SELECT 1 FROM vpn_profiles WHERE server_id=?').get(node.body.id)).toBeUndefined();
     const path = '/api/hosts/'+id+'/servers/'+node.body.id+'/worker';
     expect((await api(path,'PUT',{pluginId:'librespeed',enabled:true},tls)).status).toBe(200);
     expect((await api(path,'PUT',{pluginId:'privatebin',enabled:false},tls)).status).toBe(409);
@@ -500,10 +501,10 @@ it('записывает метрики агента в server_metrics для п
   const secret = 'e'.repeat(64);
   const { id } = enrollAgent({ token, secret, hostname: 'metrics-host' });
   const agentOnlyId = Number(db.prepare(
-    "INSERT INTO servers(name,host,ssh_port,ssh_user,awg_port,subnet,protocol,status,host_id) VALUES('agent-only','203.0.113.50',22,'root',51820,'10.9.0.1/24','awg','online',?)"
+    "INSERT INTO servers(name,host,ssh_port,ssh_user,host_id) VALUES('agent-only','203.0.113.50',22,'root',?)"
   ).run(id).lastInsertRowid);
   const sshServerId = Number(db.prepare(
-    "INSERT INTO servers(name,host,ssh_port,ssh_user,ssh_password,awg_port,subnet,protocol,status,host_id) VALUES('ssh-node','203.0.113.51',22,'root','secret-pass',51820,'10.10.0.1/24','awg','online',?)"
+    "INSERT INTO servers(name,host,ssh_port,ssh_user,ssh_password,host_id) VALUES('ssh-node','203.0.113.51',22,'root','secret-pass',?)"
   ).run(id).lastInsertRowid);
 
   try {

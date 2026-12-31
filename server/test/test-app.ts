@@ -1,4 +1,4 @@
-import '../src/features/network.js';
+import './helpers/network.js';
 import http from 'node:http';
 import { createPanelApp } from '../src/app.js';
 

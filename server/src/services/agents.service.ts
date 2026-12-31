@@ -301,7 +301,7 @@ export function setServerLink(id: number, serverId: number, link: boolean) {
   transaction(() => {
     const host = db.prepare("SELECT id FROM hosts WHERE id=? AND kind='agent' AND revoked_at IS NULL").get(id);
     if (!host) throw new HttpError(404, 'Агент не найден');
-    const server = db.prepare('SELECT host_id,remote_panel_id,agent_plugin_id FROM servers WHERE id=?').get(serverId);
+    const server = db.prepare('SELECT host_id,remote_panel_id,agent_plugin_id FROM server_records WHERE id=?').get(serverId);
     if (!server) throw new HttpError(404, 'Сервер не найден');
     if (server.remote_panel_id !== null) throw new HttpError(409, 'Сервер партнёра нельзя связать с агентом');
     if (server.host_id !== null && server.host_id !== id) {

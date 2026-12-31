@@ -35,7 +35,7 @@ export function prepareAgentNode(hostId: number, pluginId: string, address?: str
       SELECT 1 FROM agent_controls WHERE host_id=? AND finished_at IS NULL AND expires_at>?`).get(hostId,now,hostId,now)) {
       throw new HttpError(409, 'Дождитесь завершения заданий агента');
     }
-    const nodes = db.prepare(`SELECT * FROM servers WHERE host_id=? AND remote_panel_id IS NULL ORDER BY id`)
+    const nodes = db.prepare(`SELECT * FROM server_records WHERE host_id=? AND remote_panel_id IS NULL ORDER BY id`)
       .all(hostId) as unknown as ServerRow[];
     if (nodes.some(n => isExclusiveBusy(n.id) || n.status === 'installing')) {
       throw new HttpError(409, 'Дождитесь завершения операции на сервере');

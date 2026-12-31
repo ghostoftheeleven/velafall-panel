@@ -1,3 +1,4 @@
+import { preflightModules, restoreModules, startModules, stopModules } from './plugins/modules.js';
 import { features } from './features/index.js';
 import http from 'node:http';
 import https from 'node:https';
@@ -25,8 +26,11 @@ process.on('unhandledRejection', (reason) => {
   console.error('[FATAL?] Необработанное отклонение промиса:', reason);
 });
 
-// Initialize SQLite database
+// Existing installations must keep their old schema if the first download fails.
+await preflightModules();
 initDatabase();
+// Load cached modules before opening a listener, including public URLs from existing installations.
+await restoreModules();
 if (!MigrationService.isBackgroundPaused()) {
   BackupService.syncEnvironment();
   features.initialize?.();
@@ -88,6 +92,7 @@ PanelIngressService.configure(() => net.createServer(panelConnection));
 httpServer.on('upgrade', handleUpgrade);
 
 const background = startBackgroundTasks();
+startModules();
 loadTls();
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -114,6 +119,7 @@ function shutdown(signal: string): Promise<void> {
       httpsServer?.close();
       LiveService.shutdown();
       sockets.close();
+      stopModules();
       background.stop();
       AgentJobs.stopScheduling();
       PluginRuntime.stopScheduling();

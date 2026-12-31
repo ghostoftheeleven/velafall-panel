@@ -70,7 +70,7 @@ it('требует сеанс администратора, HTTPS, локаль�
 for (const [protocol,pluginId] of [['awg','amneziawg'],['vless','vless-reality']]) {
   it('переводит ' + protocol + ' только после подтверждения исполнителя и сохраняет ключи', async () => {
     const id = insertServer({sshUser:'deploy'});
-    db.prepare('UPDATE servers SET protocol=? WHERE id=?').run(protocol,id);
+    db.prepare('UPDATE vpn_nodes SET protocol=? WHERE id=?').run(protocol,id);
     const before = getServer(id);
     vi.spyOn(PluginRuntime,'agentProtocol').mockImplementation(key => key === pluginId ? protocol : undefined);
     vi.spyOn(AgentJobs,'connected').mockReturnValue(true);
@@ -150,7 +150,7 @@ it('не принимает чужую регистрацию с совпада�
 
 it('включает автоматическое управление плагинами только по явному флагу и без enable-plugin', async () => {
   const id = insertServer({sshUser:'deploy'});
-  db.prepare('UPDATE servers SET protocol=? WHERE id=?').run('awg', id);
+  db.prepare('UPDATE vpn_nodes SET protocol=? WHERE id=?').run('awg', id);
   const before = getServer(id);
   vi.spyOn(PluginRuntime,'agentProtocol').mockImplementation(key => key === 'amneziawg' ? 'awg' : undefined);
   const connected = vi.spyOn(AgentJobs,'connected').mockReturnValue(false);
@@ -185,7 +185,7 @@ it('дополняет уже подключённый ручной хост а�
   const { id: hostId } = enrollAgent({token:issueInvitation('Manual').token,secret:key,hostname:'manual'});
   db.prepare('UPDATE hosts SET management_enabled=1 WHERE id=?').run(hostId);
   const id = insertServer({sshUser:'deploy'});
-  db.prepare('UPDATE servers SET protocol=?,host_id=? WHERE id=?').run('awg',hostId,id);
+  db.prepare('UPDATE vpn_nodes SET protocol=?,host_id=? WHERE id=?').run('awg',hostId,id);
   const before = getServer(id);
   vi.spyOn(PluginRuntime,'agentProtocol').mockImplementation(plugin => plugin === 'amneziawg' ? 'awg' : undefined);
   vi.spyOn(AgentJobs,'connected').mockReturnValue(true);

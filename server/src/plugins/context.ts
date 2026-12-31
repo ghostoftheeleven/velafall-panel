@@ -64,7 +64,7 @@ export async function registerPlugin(
     events: { log: EventService.log.bind(EventService) },
     live: { notify: LiveService.notify.bind(LiveService) },
     migration: { isBackgroundPaused: MigrationService.isBackgroundPaused.bind(MigrationService) },
-    helpers: features.helpers?.() ?? {},
+    helpers: state.modulePackage?.code.helpers?.() ?? features.helpers?.() ?? {},
     tls: {
       validateCloudflareToken: AcmeDnsService.validateCloudflareToken.bind(AcmeDnsService),
       getPanelCloudflareToken: AcmeDnsService.getPanelCloudflareToken.bind(AcmeDnsService),
@@ -162,6 +162,9 @@ export async function registerPlugin(
   restrictContext(ctx, access);
 
   // Ограничения манифеста проверяются до открытия отдельного хранилища.
+  if (state.legacyModule && Object.hasOwn(ctx, 'db') && state.modulePackage?.code.legacyDatabase) {
+    ctx.db = state.modulePackage.code.legacyDatabase(ctx.db);
+  }
   const store = features.stores?.get(pluginId);
   if (store && Object.hasOwn(ctx, 'db')) {
     const dedicated = store(db);

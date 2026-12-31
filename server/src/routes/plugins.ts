@@ -1,3 +1,4 @@
+import { clientModule } from '../plugins/modules.js';
 import { Router } from 'express';
 import { PluginService } from '../services/plugin.service.js';
 import { PluginRuntime } from '../services/plugin-runtime.service.js';
@@ -8,7 +9,7 @@ export const pluginsRouter = Router();
 
 function sanitizePluginForNonAdmin<T extends {
   docker?: { script_url?: string };
-  runtime?: { server_url?: string; client_url?: string };
+  runtime?: { server_url?: string; client_url?: string; module?: unknown; worker?: unknown };
 }>(plugin: T): T {
   const copy = { ...plugin };
   if (copy.docker) {
@@ -16,7 +17,7 @@ function sanitizePluginForNonAdmin<T extends {
     copy.docker = docker as typeof copy.docker;
   }
   if (copy.runtime) {
-    const { server_url: _serverUrl, client_url: _clientUrl, ...runtime } = copy.runtime;
+    const { server_url: _serverUrl, client_url: _clientUrl, module: _module, worker: _worker, ...runtime } = copy.runtime;
     copy.runtime = runtime as typeof copy.runtime;
   }
   return copy;
@@ -38,6 +39,7 @@ pluginsRouter.get('/', (req: AuthenticatedRequest, res) => {
     catalog: catalog.map((plugin) => visiblePlugin(req, plugin)),
     repos: req.user?.role !== 'admin' ? repos.map((r) => ({ ...r, url: null })) : repos,
     installed_ids,
+    module: clientModule(),
   });
 });
 

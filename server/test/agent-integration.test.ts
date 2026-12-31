@@ -154,7 +154,7 @@ it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TE
           }), {timeout: 12000});
         }
       }
-      expect(db.prepare('SELECT * FROM servers').all()).toEqual([]);
+      expect(db.prepare('SELECT * FROM server_records').all()).toEqual([]);
       for (const target of [container, unit]) permission('revoke', target);
       execFileSync('docker', ['rm',container]);
       // Reuse the registered host through the conversion service. Only replace

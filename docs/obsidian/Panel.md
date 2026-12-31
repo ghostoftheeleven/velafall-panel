@@ -26,28 +26,26 @@ flowchart LR
 
 | Что видно | Где искать |
 |---|---|
-| Старт и завершение | [start.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/start.ts) поднимает слушатели и фоновые задачи. Полная поставка подключает расширения через [index.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/index.ts). |
+| Старт и завершение | [start.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/start.ts) поднимает слушатели и фоновые задачи. [Загрузчик](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/plugins/modules.ts) восстанавливает установленные модули до открытия порта. |
 | Сводка и слои сети | [OverviewView.tsx](https://github.com/ghostoftheeleven/velafall-panel/blob/main/client/src/components/OverviewView.tsx) и [Strata.tsx](https://github.com/ghostoftheeleven/velafall-panel/blob/main/client/src/components/Strata.tsx) читают общий реестр. |
 | Меню и ссылки | [navigation.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/client/src/navigation.ts) задаёт группы, [routing.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/client/src/routing.ts) разбирает адрес. |
 | Как запрос попал в службу | [app.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/app.ts) соединяет обработчики. [servers.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/routes/servers.ts) отвечает за серверы. |
 | Карточка и сервисы | [machines.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/inventory/machines.ts) формирует данные машины. [services.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/inventory/services.ts) собирает экземпляры. |
 | Тихие процессы | [background.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/background.ts) задаёт расписания. При переносе панель ставит работу на паузу. |
 
-## Как проверяется полная поставка
+## Что работает без плагинов
 
-Тесты с реальными контейнерами поднимают отдельную БД. Перед загрузкой официального модуля они подключают тот же набор функций, что и обычная установка. У проверки ядра свой запуск без расширений. [Общий тест каталога](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/test/official-inventory.test.ts) проверяет контрольные суммы и совместную работу установленных модулей без подключения к рабочим машинам.
+Вход, роли, машины, SSH, мониторинг, агенты, журнал, провайдеры, резервные копии и каталог доступны сразу. [[Plugins|Плагин]] добавляет страницы и операции своего приложения. Когда у машины есть профиль, обработчик плагина дополняет карточку данными своего сервиса.
 
-## Где закреплены зависимости
+## Где проходит граница
 
-[Серверный lock-файл](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/package-lock.json) фиксирует точные версии библиотек. При проверке 0.3.66 обновлены ws для соединений и node-forge для работы с сертификатами. Граница между ядром и плагинами при этом не менялась.
+[Обработчик установки](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/plugins/installation.ts) закрепляет выбранную версию. [Браузер](https://github.com/ghostoftheeleven/velafall-panel/blob/main/client/src/plugins/modules.ts) подключает страницы только активных плагинов. У панели нет зависимости от исходников плагинов при сборке. Публичный адрес меняют в настройках панели, а DNS и MTU — [[Plugins#Где менять DNS и MTU|внутри установленного плагина]].
 
-## Что можно выключить
-
-В отдельной сборке ядра остаются вход, машины, мониторинг, агенты, журнал, провайдеры, резервные копии и механизм плагинов. Протокольные маршруты, подписки и соответствующие экраны требуют пакета расширений. Отдельная машина создаётся без выбора протокола. При выборе протокола панель подготавливает профиль. Установка на сервер выполняется отдельным действием.
+[Тест перехода](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/test/module-lifecycle.test.ts) проверяет установку и обновление при работающей службе. [Тест каталога](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/test/official-inventory.test.ts) загружает все модули вместе в тестовой базе.
 
 В меню «Эксплуатация» откройте «Операции» для просмотра заданий агентов и управления группой. Поиск Ctrl+K позволяет открыть нужную страницу настроек или доступный раздел плагина.
 
-Старые сведения о протоколах в БД остаются для совместимости. Подробнее в [[08 Границы и история]].
+У прежних установок сохранены идентификаторы и связи с профилями. Подробнее в [[08 Границы и история]].
 
 > [!example]- Пример перехода
 > В карточке сервиса ссылка вида `#/plugins/rustdesk?server=7` сохраняет выбранную машину. Если запись удалена, интерфейс сообщает об этом. Открытие ссылки само по себе ничего не устанавливает.

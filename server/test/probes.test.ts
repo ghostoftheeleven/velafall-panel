@@ -214,7 +214,7 @@ describe('проверка нод заглушкой', () => {
     const result = await ProbeService.runAll();
     expect(result).toEqual({ checked: 1, errors: [] });
     expect(node.installs).toBe(1);
-    expect(db.prepare('SELECT stub_port, stub_token FROM servers WHERE id = ?').get(serverId)).toEqual({ stub_port: 34567, stub_token: expect.stringMatching(/^[0-9a-f]{24}$/) });
+    expect(db.prepare('SELECT stub_port, stub_token FROM server_records WHERE id = ?').get(serverId)).toEqual({ stub_port: 34567, stub_token: expect.stringMatching(/^[0-9a-f]{24}$/) });
 
     const http = provider.calls.find((c) => c.path === '/check-http')!;
     expect(http.host).toMatch(/^http:\/\/203\.0\.113\.9:34567\/[0-9a-f]{16}$/);
@@ -229,7 +229,7 @@ describe('проверка нод заглушкой', () => {
   });
 
   it('доступность считается по журналу ноды: подменённый ответ не засчитывается', async () => {
-    db.prepare('UPDATE servers SET stub_port = 34567 WHERE id = ?').run(serverId);
+    db.prepare('UPDATE vpn_nodes SET stub_port = 34567 WHERE id = ?').run(serverId);
     await ProbeService.runAll();
     // повторной установки нет: заглушка уже стоит
     expect(node.installs).toBe(0);
@@ -302,22 +302,22 @@ describe('проверка нод заглушкой', () => {
   });
 
   it('контейнер заглушки пропал — порт сбрасывается, следующий обход ставит её заново', async () => {
-    const token = (db.prepare('SELECT stub_token FROM servers WHERE id = ?').get(serverId) as any).stub_token;
+    const token = (db.prepare('SELECT stub_token FROM server_records WHERE id = ?').get(serverId) as any).stub_token;
     node.running = false;
     const first = await ProbeService.runAll();
     expect(first.errors.join(' ')).toContain('будет установлена заново');
-    expect(db.prepare('SELECT stub_port FROM servers WHERE id = ?').get(serverId)).toEqual({ stub_port: null });
+    expect(db.prepare('SELECT stub_port FROM server_records WHERE id = ?').get(serverId)).toEqual({ stub_port: null });
 
     node.port = 45678;
     await ProbeService.runAll();
     expect(node.installs).toBe(1);
-    expect(db.prepare('SELECT stub_port FROM servers WHERE id = ?').get(serverId)).toEqual({ stub_port: 45678 });
+    expect(db.prepare('SELECT stub_port FROM server_records WHERE id = ?').get(serverId)).toEqual({ stub_port: 45678 });
     // метка страницы сохраняется: по ней проверяется пересылка через мосты
-    expect(db.prepare('SELECT stub_token FROM servers WHERE id = ?').get(serverId)).toEqual({ stub_token: token });
+    expect(db.prepare('SELECT stub_token FROM server_records WHERE id = ?').get(serverId)).toEqual({ stub_token: token });
   });
 
   it('заглушку поставить не удалось: нода с TCP-портом проверяется по TCP, без него — ошибка с причиной', async () => {
-    db.prepare('UPDATE servers SET stub_port = NULL WHERE id = ?').run(serverId);
+    db.prepare('UPDATE vpn_nodes SET stub_port = NULL WHERE id = ?').run(serverId);
     node.installFails = true;
     const failed = await ProbeService.runAll();
     expect(failed.checked).toBe(0);
@@ -333,7 +333,7 @@ describe('проверка нод заглушкой', () => {
       expect.objectContaining({ country: 'kz', method: 'tcp', ok_nodes: 0, total_nodes: 1, status: 'fail' }),
     ]);
     await api('/api/probes', 'PUT', { servers: [{ id: serverId, probe_port: null }] });
-    db.prepare('UPDATE servers SET stub_port = 34567 WHERE id = ?').run(serverId);
+    db.prepare('UPDATE vpn_nodes SET stub_port = 34567 WHERE id = ?').run(serverId);
   });
 
   it('нода партнёра (без SSH): заглушка не ставится, проверка по TCP-порту (IPv6 — в скобках) или ошибка', async () => {
@@ -432,7 +432,7 @@ describe('доступность в подписке', () => {
     await api('/api/probes', 'PUT', { settings: { enabled: true, countries: ['ru', 'kz'], show_in_name: true, show_in_description: true } });
     await api('/api/subscription-settings', 'PUT', { settings: { description: 'Быстрые серверы' } });
     setSetting('probe_last_run', null);
-    db.prepare('UPDATE servers SET stub_port = 34567 WHERE id = ?').run(serverId);
+    db.prepare('UPDATE vpn_nodes SET stub_port = 34567 WHERE id = ?').run(serverId);
     const s = stubSsh(stubNodeResponder(stubNodeState()));
     await ProbeService.runAll();
     s.spy.mockRestore();
@@ -460,12 +460,12 @@ describe('доступность в подписке', () => {
   });
 
   it('отображаемое имя сервера (sub_name) сохраняется, пометки добавляются после него', async () => {
-    db.prepare('UPDATE servers SET sub_name = ? WHERE id = ?').run('🇩🇪 Германия', serverId);
+    db.prepare('UPDATE vpn_nodes SET sub_name = ? WHERE id = ?').run('🇩🇪 Германия', serverId);
     try {
       const res = await env.request(`/sub/${subToken}`);
       expect(decodeLinks(await res.text())).toEqual(['🇩🇪 Германия · 🇷🇺⚠️ 🇰🇿❌']);
     } finally {
-      db.prepare('UPDATE servers SET sub_name = NULL WHERE id = ?').run(serverId);
+      db.prepare('UPDATE vpn_nodes SET sub_name = NULL WHERE id = ?').run(serverId);
     }
   });
 

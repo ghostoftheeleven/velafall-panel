@@ -6,7 +6,7 @@ import type { Server, Bridge } from '../../types';
 export type NodeProtocol = string;
 export interface ProtocolFields { protocol: string | null; deployed_port?: number | null }
 export interface ProtocolUpdate { protocol?: string }
-export interface BridgeDestination { awg_port?: number }
+export type BridgeDestination = object;
 export interface Subscriber {
   id: number;
   name: string;
