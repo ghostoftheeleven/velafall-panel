@@ -39,7 +39,7 @@ flowchart LR
 
 ## Где проходит граница
 
-[Обработчик установки](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/plugins/installation.ts) закрепляет выбранную версию. [Браузер](https://github.com/ghostoftheeleven/velafall-panel/blob/main/client/src/plugins/modules.ts) подключает страницы только активных плагинов. У панели нет зависимости от исходников плагинов при сборке. Публичный адрес меняют в настройках панели, а DNS и MTU — [[Plugins#Где менять DNS и MTU|внутри установленного плагина]].
+[Обработчик установки](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/plugins/installation.ts) закрепляет выбранную версию. [Браузер](https://github.com/ghostoftheeleven/velafall-panel/blob/main/client/src/plugins/modules.ts) подключает страницы только активных плагинов. Стили подключаются отдельным слоем, чтобы сохранить доступ к меню и на широком экране, и на телефоне. У панели нет зависимости от исходников плагинов при сборке. Публичный адрес меняют в настройках панели, а DNS и MTU — [[Plugins#Где менять DNS и MTU|внутри установленного плагина]].
 
 [Тест перехода](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/test/module-lifecycle.test.ts) проверяет установку и обновление при работающей службе. [Тест каталога](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/test/official-inventory.test.ts) загружает все модули вместе в тестовой базе.
 

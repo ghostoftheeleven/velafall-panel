@@ -45,6 +45,9 @@ it('подключает и убирает API, экраны, документа
     await syncClientModule({...descriptor,owners:['amneziawg','vless-reality']}, () => true);
     expect(profile.extensionFor?.('amneziawg')?.protocol).toBe('awg');
     expect(styles()).toBe(before+1);
+    const style = document.head.querySelector('style[data-plugin-module]');
+    expect(style?.textContent).toMatch(/^@layer components\.plugin-utilities \{/);
+    expect(style?.textContent).toContain('.hidden {');
     await syncClientModule(undefined, () => true);
     expect(guides()).not.toContain('bridges');
     expect(slots.Workspace).toBeUndefined();

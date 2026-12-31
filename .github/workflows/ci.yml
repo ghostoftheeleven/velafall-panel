@@ -57,8 +57,23 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - run: node ../scripts/check-workers.mjs catalog-source agent-source
+      # Keep the read-only workflow token out of npm, Vitest and plugin processes.
+      # Shared runners sometimes exhaust the anonymous API limit for release metadata.
+      - name: Fetch public agent release checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for delay in 1 4 9; do
+            if gh api repos/ghostoftheeleven/velafall-agent/releases/latest \
+              --jq '{tag_name, assets: [.assets[] | {name, digest}]}' > "$RUNNER_TEMP/agent-release.json"; then
+              exit 0
+            fi
+            sleep "$delay"
+          done
+          exit 1
       - run: npm test
         env:
+          VELAFALL_TEST_AGENT_METADATA: ${{ runner.temp }}/agent-release.json
           OFFICIAL_CATALOG_FILE: ${{ github.workspace }}/catalog-source/catalog.json
           TEST_AGENT_SYSTEMD: "1"
           VELAFALL_TEST_RUNNER: ${{ runner.environment }}

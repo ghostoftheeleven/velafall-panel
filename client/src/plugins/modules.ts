@@ -52,7 +52,12 @@ export async function syncClientModule(descriptor: ClientModuleDescriptor | unde
     throw new Error('Модуль не может заменить метод панели');
   }
   const style = entry.styles ? document.createElement('style') : undefined;
-  if (style) style.textContent = entry.styles!;
+  if (style) {
+    // Module utilities must stay below the host's responsive variants. Unlayered
+    // display rules such as .hidden would otherwise override lg:flex globally.
+    style.dataset.pluginModule = digest;
+    style.textContent = '@layer components.plugin-utilities {\n' + entry.styles + '\n}';
+  }
   const extension = next.profile.extensionFor;
   const menu = next.profile.providerMenu;
   clearClientModule();

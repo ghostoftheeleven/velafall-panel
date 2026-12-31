@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { db, initDatabase } from '../src/db/index.js';
-import { agentFilePath, ensureAgentAssets } from '../src/services/agent-assets.js';
+import { AGENT_REPO, agentFilePath, ensureAgentAssets, isSupportedAgentRelease } from '../src/services/agent-assets.js';
 import { changeInterval, createInvitation, issueInvitation, conversionInstaller, sshUpgradeInstaller } from '../src/services/agents.service.js';
 import { createWebSockets } from '../src/websockets.js';
 import { createTestApp } from './test-app.js';
@@ -78,12 +78,34 @@ it.skipIf(process.platform !== 'linux' || (!localBuild && !existsSync(agent)))('
   }
 }, 40_000);
 
+// The file is the public release metadata fetched in a separate, read-only CI step.
+// Leave all asset downloads, redirects and SHA-256 verification to the production loader.
+async function integrationAssets() {
+  const snapshot = process.env.VELAFALL_TEST_AGENT_METADATA;
+  if (!snapshot) return ensureAgentAssets('linux');
+  const release = JSON.parse(readFileSync(snapshot, 'utf8'));
+  expect(isSupportedAgentRelease(release.tag_name)).toBe(true);
+  const api = 'https://api.github.com/repos/' + AGENT_REPO + '/releases/';
+  const request = globalThis.fetch;
+  const metadata = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (String(url) === api + 'latest' || String(url) === api + 'tags/' + release.tag_name) {
+      return Response.json(release);
+    }
+    return request(url, init);
+  });
+  try {
+    const result = await ensureAgentAssets('linux');
+    expect(result.release).toBe(release.tag_name);
+    return result;
+  } finally { metadata.mockRestore(); }
+}
+
 // Только одноразовая Ubuntu VM в CI. Служба и пользователь исчезают вместе с VM.
 it.skipIf(process.env.VELAFALL_TEST_RUNNER !== 'github-hosted' || process.env.TEST_AGENT_SYSTEMD !== '1')(
   'установщик запускает непривилегированную службу systemd с действующим TLS',
   async () => {
     initDatabase();
-    const { release: agentRelease } = await ensureAgentAssets('linux');
+    const { release: agentRelease } = await integrationAssets();
     const dir = mkdtempSync(path.join(tmpdir(), 'velafall-service-'));
     const cert = path.join(dir, 'cert.pem');
     const key = path.join(dir, 'key.pem');
