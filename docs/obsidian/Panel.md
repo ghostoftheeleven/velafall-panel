@@ -33,6 +33,10 @@ flowchart LR
 | Карточка и сервисы | [machines.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/inventory/machines.ts) формирует данные машины. [services.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/inventory/services.ts) собирает экземпляры. |
 | Тихие процессы | [background.ts](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/src/background.ts) задаёт расписания. При переносе панель ставит работу на паузу. |
 
+## Где закреплены зависимости
+
+[Серверный lock-файл](https://github.com/ghostoftheeleven/velafall-panel/blob/main/server/package-lock.json) фиксирует точные версии библиотек. При проверке 0.3.66 обновлены ws для соединений и node-forge для работы с сертификатами. Граница между ядром и плагинами при этом не менялась.
+
 ## Что можно выключить
 
 В отдельной сборке ядра остаются вход, машины, мониторинг, агенты, журнал, провайдеры, резервные копии и механизм плагинов. Протокольные маршруты, подписки и соответствующие экраны требуют пакета расширений. Отдельная машина создаётся без выбора протокола. При выборе протокола панель подготавливает профиль. Установка на сервер выполняется отдельным действием.
